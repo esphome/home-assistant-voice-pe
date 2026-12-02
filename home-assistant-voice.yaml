@@ -63,6 +63,8 @@ esp32:
   framework:
     type: esp-idf
     version: recommended
+    advanced:
+      flash_chip: generic
     sdkconfig_options:
       CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
       CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
