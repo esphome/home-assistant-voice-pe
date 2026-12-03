@@ -236,13 +236,15 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     disabled_by_default: true
-  # Internal switch to track when a timer is ringing on the device.
+  # On while a timer is ringing on the device. Turning it on from Home Assistant rings the device, turning it off stops the ringing.
   - platform: template
     id: timer_ringing
+    name: Timer ringing
+    icon: "mdi:timer-alert"
     optimistic: true
-    internal: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
+      - script.stop: timer_ringing_timeout
       # Disable stop wake word
       - micro_wake_word.disable_model: stop
       - script.execute: disable_repeat
@@ -276,9 +278,7 @@ switch:
       - script.execute: ring_timer
       # Refresh LED
       - script.execute: control_leds
-      # If 15 minutes have passed and the timer is still ringing, stop it.
-      - delay: 15min
-      - switch.turn_off: timer_ringing
+      - script.execute: timer_ringing_timeout
   - platform: gpio
     pin: GPIO47
     id: internal_speaker_amp
@@ -1427,6 +1427,13 @@ script:
           id: play_sound
           priority: true
           sound_file: "timer_finished_sound"
+
+  # Stops the timer ringing after 15 minutes. Stopped when the ringing ends, so an earlier ring can't cut a later one short.
+  - id: timer_ringing_timeout
+    mode: restart
+    then:
+      - delay: 15min
+      - switch.turn_off: timer_ringing
 
   # Script executed when the timer is ringing, to repeat the timer finished sound.
   - id: enable_repeat_one
