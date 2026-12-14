@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 
 #include <cinttypes>
+#include <cmath>
 #include <cstring>
 
 namespace esphome {
@@ -69,6 +70,117 @@ void VoiceKit::loop() {
     default:
       break;
   }
+
+  this->update_aec_reference_gain_();
+  this->update_aec_warm_start_status_();
+}
+
+bool VoiceKit::firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const {
+  if (this->firmware_version_major_ != major) {
+    return this->firmware_version_major_ > major;
+  }
+  if (this->firmware_version_minor_ != minor) {
+    return this->firmware_version_minor_ > minor;
+  }
+  return this->firmware_version_patch_ >= patch;
+}
+
+float VoiceKit::aec_reference_gain_() {
+  if (!this->aec_ref_gain_tracking_) {
+    return 1.0f;
+  }
+#ifdef USE_AUDIO_DAC
+  if (this->audio_dac_ != nullptr) {
+    if (this->audio_dac_->is_muted()) {
+      return 0.0f;
+    }
+    // The AIC3204 driver's mapping (esphome/components/aic3204, write_volume_()): digital volume
+    // control codes -127..48 in 0.5 dB steps, i.e. -63.5..+24 dB, truncated toward zero.
+    const int8_t dvc_min_byte = -127;
+    const int8_t dvc_max_byte = 48;
+    int8_t code = dvc_min_byte + (this->audio_dac_->volume() * (dvc_max_byte - dvc_min_byte));
+    code = clamp<int8_t>(code, dvc_min_byte, dvc_max_byte);
+    return powf(10.0f, code * 0.5f / 20.0f);
+  }
+#endif
+  return 1.0f;
+}
+
+void VoiceKit::update_aec_reference_gain_() {
+  // Only once the XMOS is up and configured; never during a firmware update
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 3, 104)) {
+    return;
+  }
+  const float gain = this->aec_reference_gain_();
+  const uint32_t now = millis();
+  // Resend now and then too, in case the XMOS restarted on its own
+  if (gain == this->aec_ref_gain_sent_ && now - this->aec_ref_gain_sent_ms_ < 5000) {
+    return;
+  }
+  uint8_t cmd[3 + sizeof(float)] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN,
+                                    sizeof(float)};
+  std::memcpy(&cmd[3], &gain, sizeof(float));
+  this->aec_ref_gain_sent_ms_ = now;
+  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to write the AEC reference gain");
+    return;
+  }
+  if (gain != this->aec_ref_gain_sent_) {
+    ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
+  }
+  this->aec_ref_gain_sent_ = gain;
+}
+
+void VoiceKit::update_aec_warm_start_status_() {
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 3, 106)) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (now - this->aec_warm_status_read_ms_ < 5000) {
+    return;
+  }
+  this->aec_warm_status_read_ms_ = now;
+
+  // A read's length counts the status byte that comes first
+  uint8_t resp[1 + sizeof(this->aec_warm_status_)];
+  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID,
+                         CONFIGURATION_SERVICER_RESID_AEC_WARM_START | CONFIGURATION_COMMAND_READ_BIT,
+                         sizeof(resp)};
+  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE) {
+    ESP_LOGW(TAG, "Failed to read the AEC warm start status");
+    return;
+  }
+  const bool changed = std::memcmp(this->aec_warm_status_, &resp[1], sizeof(this->aec_warm_status_)) != 0;
+  std::memcpy(this->aec_warm_status_, &resp[1], sizeof(this->aec_warm_status_));
+  if (changed) {
+    static const char *const RESULTS[] = {"none", "saved", "abandoned", "flash error"};
+    const uint8_t result = this->aec_warm_status_[2];
+    ESP_LOGI(TAG, "AEC warm start: filter %s at boot, %u saves since, last %s, newest saved #%" PRIu32,
+             this->get_aec_filter_loaded() ? "loaded" : "not loaded", this->get_aec_filter_saves(),
+             result < 4 ? RESULTS[result] : "?", this->get_aec_filter_seq());
+  }
+}
+
+uint32_t VoiceKit::get_aec_filter_seq() const {
+  uint32_t seq;
+  std::memcpy(&seq, &this->aec_warm_status_[4], sizeof(seq));
+  return seq;
+}
+
+void VoiceKit::forget_aec_filter() {
+  if (!this->firmware_at_least_(1, 3, 106)) {
+    ESP_LOGW(TAG, "XMOS firmware %u.%u.%u has no AEC warm start", this->firmware_version_major_,
+             this->firmware_version_minor_, this->firmware_version_patch_);
+    return;
+  }
+  const uint8_t cmd[3 + 8] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_WARM_START, 8, 0};
+  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to erase the saved AEC filter");
+    return;
+  }
+  ESP_LOGI(TAG, "Erasing the saved AEC filter");
+  this->aec_warm_status_read_ms_ = millis() - 4000;  // read the status again soon
 }
 
 uint8_t VoiceKit::read_vnr() {
@@ -129,6 +241,10 @@ void VoiceKit::write_pipeline_stages() {
   if (error_code != i2c::ERROR_OK) {
     ESP_LOGE(TAG, "Failed to write channel 1 stage");
   }
+
+  // The XMOS starts at a reference gain of 1, so send ours again
+  this->xmos_configured_ = true;
+  this->aec_ref_gain_sent_ = -1.0f;
 }
 
 void VoiceKit::start_dfu_update() {
