@@ -106,28 +106,37 @@ float VoiceKit::aec_reference_gain_() {
 }
 
 void VoiceKit::update_aec_reference_gain_() {
+#ifdef USE_AUDIO_DAC
+  // Without a DAC to follow, send nothing: the XMOS keeps its default gain of 1
+  if (this->audio_dac_ == nullptr) {
+    return;
+  }
   // Only once the XMOS is up and configured; never during a firmware update
   if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 3, 104)) {
     return;
   }
+  // Only on a change, and after write_pipeline_stages() (boot or update), which clears aec_ref_gain_sent_
   const float gain = this->aec_reference_gain_();
-  const uint32_t now = millis();
-  // Resend now and then too, in case the XMOS restarted on its own
-  if (gain == this->aec_ref_gain_sent_ && now - this->aec_ref_gain_sent_ms_ < 5000) {
+  if (gain == this->aec_ref_gain_sent_) {
     return;
+  }
+  const uint32_t now = millis();
+  if (this->aec_ref_gain_write_failed_ && now - this->aec_ref_gain_failed_ms_ < 1000) {
+    return;  // retry a failed write once a second
   }
   uint8_t cmd[3 + sizeof(float)] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN,
                                     sizeof(float)};
   std::memcpy(&cmd[3], &gain, sizeof(float));
-  this->aec_ref_gain_sent_ms_ = now;
   if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
     ESP_LOGW(TAG, "Failed to write the AEC reference gain");
+    this->aec_ref_gain_write_failed_ = true;
+    this->aec_ref_gain_failed_ms_ = now;
     return;
   }
-  if (gain != this->aec_ref_gain_sent_) {
-    ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
-  }
+  this->aec_ref_gain_write_failed_ = false;
+  ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
   this->aec_ref_gain_sent_ = gain;
+#endif
 }
 
 uint8_t VoiceKit::read_vnr() {

@@ -197,8 +197,9 @@ class VoiceKit : public Component, public i2c::I2CDevice {
 #endif
   bool aec_ref_gain_tracking_{true};
   bool xmos_configured_{false};  // set once the pipeline stages are written after boot or an update
-  float aec_ref_gain_sent_{-1.0f};
-  uint32_t aec_ref_gain_sent_ms_{0};
+  float aec_ref_gain_sent_{-1.0f};  // -1: not sent since the XMOS was configured
+  bool aec_ref_gain_write_failed_{false};
+  uint32_t aec_ref_gain_failed_ms_{0};
 
   GPIOPin *reset_pin_;
 
