@@ -72,7 +72,6 @@ void VoiceKit::loop() {
   }
 
   this->update_aec_reference_gain_();
-  this->update_aec_warm_start_status_();
 }
 
 bool VoiceKit::firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const {
@@ -129,58 +128,6 @@ void VoiceKit::update_aec_reference_gain_() {
     ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
   }
   this->aec_ref_gain_sent_ = gain;
-}
-
-void VoiceKit::update_aec_warm_start_status_() {
-  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 3, 106)) {
-    return;
-  }
-  const uint32_t now = millis();
-  if (now - this->aec_warm_status_read_ms_ < 5000) {
-    return;
-  }
-  this->aec_warm_status_read_ms_ = now;
-
-  // A read's length counts the status byte that comes first
-  uint8_t resp[1 + sizeof(this->aec_warm_status_)];
-  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID,
-                         CONFIGURATION_SERVICER_RESID_AEC_WARM_START | CONFIGURATION_COMMAND_READ_BIT,
-                         sizeof(resp)};
-  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
-      resp[0] != CTRL_DONE) {
-    ESP_LOGW(TAG, "Failed to read the AEC warm start status");
-    return;
-  }
-  const bool changed = std::memcmp(this->aec_warm_status_, &resp[1], sizeof(this->aec_warm_status_)) != 0;
-  std::memcpy(this->aec_warm_status_, &resp[1], sizeof(this->aec_warm_status_));
-  if (changed) {
-    static const char *const RESULTS[] = {"none", "saved", "abandoned", "flash error"};
-    const uint8_t result = this->aec_warm_status_[2];
-    ESP_LOGI(TAG, "AEC warm start: filter %s at boot, %u saves since, last %s, newest saved #%" PRIu32,
-             this->get_aec_filter_loaded() ? "loaded" : "not loaded", this->get_aec_filter_saves(),
-             result < 4 ? RESULTS[result] : "?", this->get_aec_filter_seq());
-  }
-}
-
-uint32_t VoiceKit::get_aec_filter_seq() const {
-  uint32_t seq;
-  std::memcpy(&seq, &this->aec_warm_status_[4], sizeof(seq));
-  return seq;
-}
-
-void VoiceKit::forget_aec_filter() {
-  if (!this->firmware_at_least_(1, 3, 106)) {
-    ESP_LOGW(TAG, "XMOS firmware %u.%u.%u has no AEC warm start", this->firmware_version_major_,
-             this->firmware_version_minor_, this->firmware_version_patch_);
-    return;
-  }
-  const uint8_t cmd[3 + 8] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_WARM_START, 8, 0};
-  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
-    ESP_LOGW(TAG, "Failed to erase the saved AEC filter");
-    return;
-  }
-  ESP_LOGI(TAG, "Erasing the saved AEC filter");
-  this->aec_warm_status_read_ms_ = millis() - 4000;  // read the status again soon
 }
 
 uint8_t VoiceKit::read_vnr() {

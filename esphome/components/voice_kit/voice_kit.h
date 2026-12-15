@@ -48,8 +48,7 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_VNR_VALUE = 0x00,
   CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE = 0x30,
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
-  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,    // firmware 1.3.104+: float32 linear gain
-  CONFIGURATION_SERVICER_RESID_AEC_WARM_START = 0x51,  // firmware 1.3.106+: 8 bytes, status / forget
+  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,  // firmware 1.3.104+: float32 linear gain
 };
 
 enum PipelineStages : uint8_t {
@@ -169,14 +168,6 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   void set_aec_reference_gain_tracking(bool tracking) { this->aec_ref_gain_tracking_ = tracking; }
   bool get_aec_reference_gain_tracking() const { return this->aec_ref_gain_tracking_; }
 
-  /// AEC warm start (XMOS firmware 1.3.106+): the XMOS saves its converged echo canceller to
-  /// its flash and loads it at boot. Polled every 5 s.
-  bool get_aec_filter_loaded() const { return this->aec_warm_status_[0] != 0; }
-  uint8_t get_aec_filter_saves() const { return this->aec_warm_status_[1]; }
-  uint32_t get_aec_filter_seq() const;
-  /// Erases the saved echo canceller, so the next boot starts from scratch.
-  void forget_aec_filter();
-
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
 
  protected:
@@ -201,7 +192,6 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const;
   float aec_reference_gain_();
   void update_aec_reference_gain_();
-  void update_aec_warm_start_status_();
 #ifdef USE_AUDIO_DAC
   audio_dac::AudioDac *audio_dac_{nullptr};
 #endif
@@ -209,8 +199,6 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool xmos_configured_{false};  // set once the pipeline stages are written after boot or an update
   float aec_ref_gain_sent_{-1.0f};
   uint32_t aec_ref_gain_sent_ms_{0};
-  uint8_t aec_warm_status_[8]{0, 0, 0, 0xFF, 0, 0, 0, 0};
-  uint32_t aec_warm_status_read_ms_{0};
 
   GPIOPin *reset_pin_;
 
