@@ -285,8 +285,8 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
           return UPDATE_VERIFY_NEW_VERSION;
         }
         if (!this->versions_match_()) {
-          return this->dfu_wait_for_new_version_(
-              LOG_STR("XMOS update: unexpected version after reboot"), UPDATE_FAILED);
+          return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: unexpected version after reboot"),
+                                                 UPDATE_FAILED);
         }
         ESP_LOGI(TAG, "Update complete");
         this->update_attempts_ = 0;
