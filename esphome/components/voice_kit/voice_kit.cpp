@@ -16,52 +16,37 @@ static const char *const TAG = "voice_kit";
 void VoiceKit::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Voice Kit...");
 
-  // The XMOS chip keeps its echo canceller filter and its gain in RAM. Do not reset the chip here, so that they
-  // stay when only the ESP32 restarts. read_version_() resets the chip when it has to.
+  // Reset device using the reset pin
   this->reset_pin_->setup();
-  this->reset_pin_->digital_write(false);
-  this->read_version_();
+  this->reset_xmos_();
+  // Wait for XMOS to boot...
+  this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
 }
 
-void VoiceKit::reset_and_read_version_() {
-  this->reset_done_ = true;
-  this->version_read_tries_ = 0;
+void VoiceKit::reset_xmos_() {
   this->reset_pin_->digital_write(true);
   delay(1);
   this->reset_pin_->digital_write(false);
-  // Wait for XMOS to boot...
-  this->set_timeout(XMOS_BOOT_TIME_MS, [this]() { this->read_version_(); });
 }
 
 void VoiceKit::read_version_() {
-  // An answer of all zeros passes the status check of dfu_get_version_(), so version 0.0.0 is a failed read
-  if (!this->dfu_get_version_() || !this->version_read_()) {
-    if (++this->version_read_tries_ < VERSION_READ_TRIES) {
-      this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
-    } else if (!this->reset_done_) {
-      ESP_LOGW(TAG, "No valid answer from the XMOS chip. Resetting it");
-      this->reset_and_read_version_();
-    } else {
-      ESP_LOGE(TAG, "Communication with Voice Kit failed");
-#ifdef USE_VOICE_KIT_STATE_CALLBACK
-      // An update attempt failed, and the chip does not answer after the reset
-      if (this->update_attempts_ > 0) {
-        this->state_callback_.call(DFU_ERROR, 0, UPDATE_COMMUNICATION_ERROR);
+  if (!this->dfu_get_version_()) {
+    if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
+      if (this->reset_done_) {
+        this->failure_reason_ = LOG_STR("XMOS unresponsive");
+        this->mark_failed(this->failure_reason_);
+        return;
       }
-#endif
-      this->mark_failed();
+      ESP_LOGW(TAG, "XMOS unresponsive; resetting it");
+      this->reset_done_ = true;
+      this->version_read_tries_ = 0;
+      this->reset_xmos_();
     }
+    this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
     return;
   }
+  this->version_read_tries_ = 0;
   if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
-    if (!this->update_reset_done_) {
-      // An update starts only after a reset. The DFU state machine of the chip is then idle. The read after the
-      // reset also confirms the version, so one corrupt read does not start a write to the XMOS flash.
-      ESP_LOGW(TAG, "Unexpected XMOS version. Resetting the chip before an update");
-      this->update_reset_done_ = true;
-      this->reset_and_read_version_();
-      return;
-    }
     ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
              this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
              this->firmware_version_minor_, this->firmware_version_patch_);
@@ -76,6 +61,20 @@ void VoiceKit::read_version_() {
     this->update_attempts_ = 0;
     this->write_pipeline_stages();
   }
+}
+
+bool VoiceKit::retry_dfu_update_() {
+  if (this->update_attempts_ >= DFU_MAX_ATTEMPTS) {
+    return false;
+  }
+  ESP_LOGW(TAG, "Update attempt %u of %u failed: %s", this->update_attempts_, DFU_MAX_ATTEMPTS,
+           LOG_STR_ARG(this->failure_reason_));
+  // Only a reset brings the DFU state machine of the chip to idle from each of its states.
+  // The version check then starts the update again at the first block.
+  this->dfu_update_status_ = UPDATE_OK;
+  this->reset_xmos_();
+  this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
+  return true;
 }
 
 void VoiceKit::dump_config() {
@@ -98,23 +97,18 @@ void VoiceKit::loop() {
 
     case UPDATE_COMMUNICATION_ERROR:
     case UPDATE_TIMEOUT:
-      if (this->update_attempts_ < DFU_MAX_ATTEMPTS) {
-        ESP_LOGW(TAG, "Update attempt %u of %u failed. Resetting the XMOS chip", this->update_attempts_,
-                 DFU_MAX_ATTEMPTS);
-        // A reset brings the DFU state machine of the chip to idle from each of its states. The version check then
-        // starts the update again at the first block.
-        this->dfu_update_status_ = UPDATE_OK;
-        this->reset_and_read_version_();
+    case UPDATE_BAD_STATE:
+      if (this->retry_dfu_update_()) {
         break;
       }
       [[fallthrough]];
+    // No retry: the chip answered with another version, and the same image would give it again
     case UPDATE_FAILED:
-    case UPDATE_BAD_STATE:
 #ifdef USE_VOICE_KIT_STATE_CALLBACK
       this->state_callback_.call(DFU_ERROR, this->bytes_written_ * 100.0f / this->firmware_bin_length_,
                                  this->dfu_update_status_);
 #endif
-      this->mark_failed();
+      this->mark_failed(this->failure_reason_);
       break;
 
     default:
@@ -197,6 +191,7 @@ void VoiceKit::start_dfu_update() {
   this->update_attempts_++;
   if (!this->dfu_set_alternate_()) {
     ESP_LOGE(TAG, "Set alternate request failed");
+    this->failure_reason_ = LOG_STR("XMOS update: set alternate command failed");
     this->dfu_update_status_ = UPDATE_COMMUNICATION_ERROR;
     return;
   }
@@ -213,10 +208,9 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
   uint8_t dfu_dnload_req[MAX_XFER + 6] = {240, 1, 130,  // resid, cmd_id, payload length,
                                           0, 0};        // additional payload length (set below)
                                                         // followed by payload data with null terminator
-  // The chip does not answer while it restarts after the update. dfu_wait_for_new_version_() has the timeout for
-  // that state.
-  if (this->dfu_update_status_ != UPDATE_VERIFY_NEW_VERSION && millis() - this->last_ready_ > DFU_TIMEOUT_MS) {
-    ESP_LOGE(TAG, "DFU timed out");
+  if (this->dfu_update_status_ != UPDATE_VERIFY_NEW_VERSION && millis() > this->last_ready_ + DFU_TIMEOUT_MS) {
+    ESP_LOGE(TAG, "DFU timed out (state %u, status %u)", this->dfu_state_, this->dfu_status_);
+    this->failure_reason_ = LOG_STR("XMOS update: timeout");
     return UPDATE_TIMEOUT;
   }
 
@@ -236,6 +230,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
       error_code = this->write(dfu_dnload_req, sizeof(dfu_dnload_req) - 1);
       if (error_code != i2c::ERROR_OK) {
         ESP_LOGE(TAG, "DFU download request failed");
+        this->failure_reason_ = LOG_STR("XMOS update: I2C write of a block failed");
         return UPDATE_COMMUNICATION_ERROR;
       }
       this->bytes_written_ += bufsize;
@@ -262,6 +257,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
         error_code = this->write(dfu_dnload_req, sizeof(dfu_dnload_req) - 1);
         if (error_code != i2c::ERROR_OK) {
           ESP_LOGE(TAG, "Final DFU download request failed");
+          this->failure_reason_ = LOG_STR("XMOS update: I2C write of the last block failed");
           return UPDATE_COMMUNICATION_ERROR;
         }
         return UPDATE_REBOOT_PENDING;
@@ -273,6 +269,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
         ESP_LOGI(TAG, "Done in %.0f seconds -- rebooting XMOS SoC...",
                  float(millis() - this->update_start_time_) / 1000);
         if (!this->dfu_reboot_()) {
+          this->failure_reason_ = LOG_STR("XMOS update: reboot command failed");
           return UPDATE_COMMUNICATION_ERROR;
         }
         this->last_progress_ = millis();
@@ -282,13 +279,14 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
           if (!this->dfu_get_version_()) {
-            return this->dfu_wait_for_new_version_(UPDATE_TIMEOUT);
+            return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: timeout after reboot"), UPDATE_TIMEOUT);
           }
         } else {
           return UPDATE_VERIFY_NEW_VERSION;
         }
         if (!this->versions_match_()) {
-          return this->dfu_wait_for_new_version_(UPDATE_FAILED);
+          return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: unexpected version after reboot"),
+                                                 UPDATE_FAILED);
         }
         ESP_LOGI(TAG, "Update complete");
         this->update_attempts_ = 0;
@@ -306,13 +304,15 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
   return UPDATE_BAD_STATE;
 }
 
-VoiceKitUpdaterStatus VoiceKit::dfu_wait_for_new_version_(VoiceKitUpdaterStatus timeout_status) {
-  // last_ready_ is from just before the reboot command
+VoiceKitUpdaterStatus VoiceKit::dfu_wait_for_new_version_(const LogString *reason,
+                                                          VoiceKitUpdaterStatus failed_status) {
+  // The last ready state is from just before the reboot command
   if (millis() - this->last_ready_ < DFU_REBOOT_TIMEOUT_MS) {
     return UPDATE_VERIFY_NEW_VERSION;
   }
   ESP_LOGE(TAG, "Update failed");
-  return timeout_status;
+  this->failure_reason_ = reason;
+  return failed_status;
 }
 
 uint32_t VoiceKit::load_buf_(uint8_t *buf, const uint8_t max_len, const uint32_t offset) {
@@ -413,7 +413,9 @@ bool VoiceKit::dfu_set_alternate_() {
 }
 
 bool VoiceKit::dfu_check_if_ready_() {
-  if (millis() >= this->status_last_read_ms_ + this->dfu_status_next_req_delay_) {
+  // millis() counts whole milliseconds. One more than the delay that the chip asked for makes sure that the full
+  // delay has passed: the chip goes to its error state on an early status request.
+  if (millis() - this->status_last_read_ms_ > this->dfu_status_next_req_delay_) {
     if (!this->dfu_get_status_()) {
       return false;
     }
