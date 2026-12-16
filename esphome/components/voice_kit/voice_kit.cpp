@@ -48,12 +48,6 @@ void VoiceKit::read_version_() {
   }
   this->version_read_tries_ = 0;
   if (!this->versions_match_() && this->firmware_bin_is_valid_()) {
-    if (!this->version_confirmed_) {
-      // Read the version again, so that one corrupt read does not start a write to the XMOS flash
-      this->version_confirmed_ = true;
-      this->set_timeout(VERSION_READ_INTERVAL_MS, [this]() { this->read_version_(); });
-      return;
-    }
     ESP_LOGW(TAG, "Expected XMOS version: %u.%u.%u; found: %u.%u.%u. Updating...", this->firmware_bin_version_major_,
              this->firmware_bin_version_minor_, this->firmware_bin_version_patch_, this->firmware_version_major_,
              this->firmware_version_minor_, this->firmware_version_patch_);
