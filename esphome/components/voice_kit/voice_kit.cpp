@@ -33,11 +33,11 @@ void VoiceKit::read_version_() {
   if (!this->dfu_get_version_()) {
     if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
       if (this->reset_done_) {
-        this->failure_reason_ = LOG_STR("The XMOS chip does not answer on I2C, also after a reset");
+        this->failure_reason_ = LOG_STR("XMOS unresponsive");
         this->mark_failed(this->failure_reason_);
         return;
       }
-      ESP_LOGW(TAG, "No answer from the XMOS chip. Resetting it");
+      ESP_LOGW(TAG, "XMOS unresponsive; resetting it");
       this->reset_done_ = true;
       this->version_read_tries_ = 0;
       this->reset_xmos_();
@@ -210,7 +210,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
                                                         // followed by payload data with null terminator
   if (this->dfu_update_status_ != UPDATE_VERIFY_NEW_VERSION && millis() > this->last_ready_ + DFU_TIMEOUT_MS) {
     ESP_LOGE(TAG, "DFU timed out (state %u, status %u)", this->dfu_state_, this->dfu_status_);
-    this->failure_reason_ = LOG_STR("XMOS update: the chip was not ready for 1 s");
+    this->failure_reason_ = LOG_STR("XMOS update: timeout");
     return UPDATE_TIMEOUT;
   }
 
@@ -279,15 +279,14 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
           if (!this->dfu_get_version_()) {
-            return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: no answer for 10 s after the reboot"),
-                                                   UPDATE_TIMEOUT);
+            return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: timeout after reboot"), UPDATE_TIMEOUT);
           }
         } else {
           return UPDATE_VERIFY_NEW_VERSION;
         }
         if (!this->versions_match_()) {
           return this->dfu_wait_for_new_version_(
-              LOG_STR("XMOS update: the chip reports another version after the reboot"), UPDATE_FAILED);
+              LOG_STR("XMOS update: unexpected version after reboot"), UPDATE_FAILED);
         }
         ESP_LOGI(TAG, "Update complete");
         this->update_attempts_ = 0;
