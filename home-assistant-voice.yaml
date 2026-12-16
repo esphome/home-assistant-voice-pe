@@ -38,7 +38,7 @@ esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
-  min_version: 2026.9.0
+  min_version: 2026.12.0
   on_boot:
     priority: 375
     then:
@@ -1754,15 +1754,6 @@ external_components:
     components:
       - voice_kit
     refresh: 0s
-  # Wake word audio (esphome/esphome#21885) until an ESPHome release includes it
-  - source:
-      type: git
-      url: https://github.com/esphome/esphome
-      ref: 92723c905c72b39a60a56bfc3f110284f0a72e6c
-    components:
-      - api
-      - micro_wake_word
-      - voice_assistant
 
 audio_dac:
   - platform: aic3204
