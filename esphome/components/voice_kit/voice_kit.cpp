@@ -30,7 +30,8 @@ void VoiceKit::reset_xmos_() {
 }
 
 void VoiceKit::read_version_() {
-  if (!this->dfu_get_version_()) {
+  // An answer of all zeros passes the status check of dfu_get_version_(), so version 0.0.0 is a failed read
+  if (!this->dfu_get_version_() || !this->version_read_()) {
     if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
       if (this->reset_done_) {
         this->failure_reason_ = LOG_STR("XMOS unresponsive");
