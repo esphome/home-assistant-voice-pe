@@ -218,6 +218,8 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   uint8_t version_read_tries_{0};
   uint8_t update_attempts_{0};
   bool reset_done_{false};
+  // A second version read confirmed that the chip has another version than the image
+  bool version_confirmed_{false};
 };
 
 }  // namespace voice_kit
