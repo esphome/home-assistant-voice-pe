@@ -186,7 +186,7 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   void reset_xmos_();
   void read_version_();
   bool retry_dfu_update_();
-  VoiceKitUpdaterStatus dfu_wait_for_new_version_(const LogString *reason);
+  VoiceKitUpdaterStatus dfu_wait_for_new_version_(const LogString *reason, VoiceKitUpdaterStatus failed_status);
 
   PipelineStages channel_0_stage_;
   PipelineStages channel_1_stage_;

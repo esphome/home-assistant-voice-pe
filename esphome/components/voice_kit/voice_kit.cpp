@@ -97,11 +97,13 @@ void VoiceKit::loop() {
 
     case UPDATE_COMMUNICATION_ERROR:
     case UPDATE_TIMEOUT:
-    case UPDATE_FAILED:
     case UPDATE_BAD_STATE:
       if (this->retry_dfu_update_()) {
         break;
       }
+      [[fallthrough]];
+    // No retry: the chip answered with another version, and the same image would give it again
+    case UPDATE_FAILED:
 #ifdef USE_VOICE_KIT_STATE_CALLBACK
       this->state_callback_.call(DFU_ERROR, this->bytes_written_ * 100.0f / this->firmware_bin_length_,
                                  this->dfu_update_status_);
@@ -277,14 +279,15 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
           if (!this->dfu_get_version_()) {
-            return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: no answer for 10 s after the reboot"));
+            return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: no answer for 10 s after the reboot"),
+                                                   UPDATE_TIMEOUT);
           }
         } else {
           return UPDATE_VERIFY_NEW_VERSION;
         }
         if (!this->versions_match_()) {
           return this->dfu_wait_for_new_version_(
-              LOG_STR("XMOS update: the chip reports another version after the reboot"));
+              LOG_STR("XMOS update: the chip reports another version after the reboot"), UPDATE_FAILED);
         }
         ESP_LOGI(TAG, "Update complete");
         this->update_attempts_ = 0;
@@ -302,14 +305,15 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
   return UPDATE_BAD_STATE;
 }
 
-VoiceKitUpdaterStatus VoiceKit::dfu_wait_for_new_version_(const LogString *reason) {
+VoiceKitUpdaterStatus VoiceKit::dfu_wait_for_new_version_(const LogString *reason,
+                                                          VoiceKitUpdaterStatus failed_status) {
   // The last ready state is from just before the reboot command
   if (millis() - this->last_ready_ < DFU_REBOOT_TIMEOUT_MS) {
     return UPDATE_VERIFY_NEW_VERSION;
   }
   ESP_LOGE(TAG, "Update failed");
   this->failure_reason_ = reason;
-  return UPDATE_FAILED;
+  return failed_status;
 }
 
 uint32_t VoiceKit::load_buf_(uint8_t *buf, const uint8_t max_len, const uint32_t offset) {
