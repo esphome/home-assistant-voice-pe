@@ -2,7 +2,7 @@ name: Update latest build
 
 on:
   release:
-    types: [edited]
+    types: [edited, released]
   workflow_dispatch:
     inputs:
       version:
@@ -11,16 +11,33 @@ on:
         type: string
 
 jobs:
+  check-latest:
+    name: Check latest release
+    runs-on: ubuntu-latest
+    # GitHub also sends "released" for new stable releases. Only a promoted pre-release already has a firmware manifest.
+    if: >-
+      github.event_name == 'release' && !contains(github.event.release.tag_name, 'beta')
+      && ((github.event.action == 'released'
+           && contains(github.event.release.assets.*.name, 'home-assistant-voice.manifest.json'))
+          || github.event.changes.make_latest.to == true
+          || github.event.changes.make_latest.to == 'true')
+    outputs:
+      id: ${{ steps.latest.outputs.id }}
+    steps:
+      - name: Get latest release ID
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '"id=\(.id)"' >> "$GITHUB_OUTPUT"
+
   update-latest:
     name: Update latest build version
+    needs: check-latest
     runs-on: ubuntu-latest
     environment: production
     if: >-
-      ${{ github.event_name == 'workflow_dispatch'
-          || (!contains(github.event.release.tag_name, 'beta')
-              && github.event.changes.make_latest
-              && (github.event.changes.make_latest.to == true
-                  || github.event.changes.make_latest.to == 'true')) }}
+      !cancelled() && (github.event_name == 'workflow_dispatch'
+                       || needs.check-latest.outputs.id == github.event.release.id)
     env:
       VERSION: ${{ github.event.release.tag_name || inputs.version }}
     strategy:
