@@ -10,14 +10,18 @@ namespace esphome {
 namespace speaker_dsp {
 
 static const int32_t GAIN_ONE = 1 << 30;
-// Room for filters that boost
-static const int32_t FILTER_LIMIT = FULL_SCALE << 3;
+static const uint8_t COEFFICIENT_BITS = 29;
+// A filter holds its samples with this many bits below the 24 bit range
+static const uint8_t FRACTION_BITS = 3;
+// Room for filters that boost: 18 dB above full scale
+static const int32_t FILTER_LIMIT = FULL_SCALE << (FRACTION_BITS + 3);
+// The band that a filter adds can be larger than its output
+static const int32_t BAND_LIMIT = FILTER_LIMIT * 2;
 
-// The inner loops use only the high word of a 32 x 32 bit product, which is one instruction on the ESP32.
-// A Q29 coefficient times a sample that is shifted left by 3: the product of both.
+// The high word of a 32 x 32 bit product is one instruction on the ESP32
 DSP_INLINE int32_t multiply_high(int32_t a, int32_t b) { return (int32_t) (((int64_t) a * b) >> 32); }
 
-void Dsp::add_filter(const BiquadCoefficients &coefficients) {
+void Dsp::add_filter(const FilterCoefficients &coefficients) {
   if (this->filter_count_ < MAX_FILTERS) {
     this->filters_[this->filter_count_++] = coefficients;
   }
@@ -32,11 +36,23 @@ void Dsp::reset_filters() { memset(this->state_.filters, 0, sizeof(this->state_.
 
 bool Dsp::is_idle() const { return this->state_.gain == GAIN_ONE; }
 
-// The state of a filter holds its samples shifted left by 3, ready for multiply_high().
-DSP_INLINE int32_t filter(const BiquadCoefficients &c, BiquadState &s, int32_t x) {
-  x <<= 3;
-  int32_t y = multiply_high(c.b0, x) + multiply_high(c.b1, s.x1) + multiply_high(c.b2, s.x2) -
-              multiply_high(c.a1, s.y1) - multiply_high(c.a2, s.y2);
+// A filter at a low frequency makes an error in w much larger at its output. So the bits of w below the last bit of
+// the state are not lost: they go into the sum of the next sample.
+DSP_INLINE int32_t filter(const FilterCoefficients &c, FilterState &s, int32_t x) {
+  const int64_t sum = (int64_t) c.gain * (x - s.x2) - (int64_t) c.a1 * s.w1 - (int64_t) c.a2 * s.w2 + s.rest;
+  const int32_t high = (int32_t) (sum >> 32);
+  int32_t w;
+  if (high >= BAND_LIMIT >> (32 - COEFFICIENT_BITS)) {
+    w = BAND_LIMIT;
+    s.rest = 0;
+  } else if (high < -(BAND_LIMIT >> (32 - COEFFICIENT_BITS))) {
+    w = -BAND_LIMIT;
+    s.rest = 0;
+  } else {
+    w = (int32_t) (sum >> COEFFICIENT_BITS);
+    s.rest = (uint32_t) sum & ((1U << COEFFICIENT_BITS) - 1);
+  }
+  int32_t y = x + w;
   if (y > FILTER_LIMIT) {
     y = FILTER_LIMIT;
   } else if (y < -FILTER_LIMIT) {
@@ -44,8 +60,8 @@ DSP_INLINE int32_t filter(const BiquadCoefficients &c, BiquadState &s, int32_t x
   }
   s.x2 = s.x1;
   s.x1 = x;
-  s.y2 = s.y1;
-  s.y1 = y << 3;
+  s.w2 = s.w1;
+  s.w1 = w;
   return y;
 }
 
@@ -60,19 +76,20 @@ DSP_INLINE void store(int32_t &sample, int32_t value) { sample = (int32_t) ((uin
 // All filters of one channel. The filter count is a constant here, so that the coefficients and the state of the
 // filters stay in registers.
 template<typename T, uint8_t COUNT>
-DSP_INLINE void equalize_channel(const BiquadCoefficients *filters, BiquadState (*states)[MAX_CHANNELS],
+DSP_INLINE void equalize_channel(const FilterCoefficients *filters, FilterState (*states)[MAX_CHANNELS],
                                  uint8_t channel, T *sample, size_t frames, uint8_t channels) {
-  BiquadCoefficients c[COUNT];
-  BiquadState s[COUNT];
+  FilterCoefficients c[COUNT];
+  FilterState s[COUNT];
   for (uint8_t index = 0; index < COUNT; index++) {
     c[index] = filters[index];
     s[index] = states[index][channel];
   }
   for (size_t frame = 0; frame < frames; frame++, sample += channels) {
-    int32_t value = load(*sample);
+    int32_t value = load(*sample) << FRACTION_BITS;
     for (uint8_t index = 0; index < COUNT; index++) {
       value = filter(c[index], s[index], value);
     }
+    value = (value + (1 << (FRACTION_BITS - 1))) >> FRACTION_BITS;
     // The sample formats have no room above full scale
     if (value > FULL_SCALE - 1) {
       value = FULL_SCALE - 1;

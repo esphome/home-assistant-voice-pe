@@ -52,18 +52,31 @@ def _validate_audio_compatibility(config: ConfigType) -> None:
     )(config)
 
 
+def _validate_filter_frequencies(config: ConfigType) -> ConfigType:
+    # A filter at or above half the sample rate is not stable
+    limit = config[CONF_SAMPLE_RATE] / 2
+    for index, conf in enumerate(config.get(CONF_EQUALIZER, {}).get(CONF_FILTERS, [])):
+        if conf[CONF_FREQUENCY] >= limit:
+            raise cv.Invalid(
+                f"The frequency must be below half the sample rate ({limit:.0f} Hz)",
+                path=[CONF_EQUALIZER, CONF_FILTERS, index, CONF_FREQUENCY],
+            )
+    return config
+
+
 def _peaking_filter(
     sample_rate: int, frequency: float, gain: float, q: float
 ) -> list[int]:
-    """Coefficients b0, b1, b2, a1, a2 of a peaking equalizer (Audio EQ Cookbook) in Q29."""
+    """Coefficients gain, a1, a2 of a peaking equalizer (Audio EQ Cookbook) in Q29.
+
+    The numerator of the cookbook filter is its denominator plus gain (1 - z^-2).
+    """
     amplitude = 10 ** (gain / 40)
     omega = 2 * math.pi * frequency / sample_rate
     alpha = math.sin(omega) / (2 * q)
     a0 = 1 + alpha / amplitude
     coefficients = (
-        (1 + alpha * amplitude) / a0,
-        -2 * math.cos(omega) / a0,
-        (1 - alpha * amplitude) / a0,
+        alpha * (amplitude - 1 / amplitude) / a0,
         -2 * math.cos(omega) / a0,
         (1 - alpha / amplitude) / a0,
     )
@@ -114,6 +127,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on([PLATFORM_ESP32]),
+    _validate_filter_frequencies,
     _set_stream_limits,
 )
 

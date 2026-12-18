@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -18,6 +19,9 @@ static const char *const TAG = "speaker_dsp";
 static const float LIMITER_MARGIN = 0.98f;
 // In place of the DAC volume while the limiter is off
 static const float LIMITER_OFF = -1.0f;
+// Audio that comes after a pause of this length is a new sound: it does not get the limiter gain and the filter
+// history of the sound before it
+static const uint32_t NEW_SOUND_MS = 500;
 
 void DspSpeaker::setup() {
   this->output_speaker_->add_audio_output_callback([this](uint32_t new_frames, int64_t write_timestamp) {
@@ -94,6 +98,12 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   const uint8_t bytes_per_sample = this->audio_stream_info_.get_bits_per_sample() / 8;
   const bool equalize = this->equalize_ && this->audio_stream_info_.get_sample_rate() == this->equalizer_sample_rate_;
   const int32_t ceiling = this->ceiling_;
+
+  const uint32_t now = millis();
+  if (now - this->last_play_ms_ >= NEW_SOUND_MS) {
+    this->dsp_.reset();
+  }
+  this->last_play_ms_ = now;
 
   if (equalize != this->equalized_) {
     this->equalized_ = equalize;

@@ -49,8 +49,8 @@ class DspSpeaker : public Component, public speaker::Speaker {
   void set_limiter_audio_dac(audio_dac::AudioDac *audio_dac) { this->audio_dac_ = audio_dac; }
   void set_limiter_release_step(uint32_t step) { this->dsp_.set_release_step(step); }
   template<typename V> void set_limiter_enabled(V enabled) { this->limiter_enabled_ = enabled; }
-  void add_equalizer_filter(int32_t b0, int32_t b1, int32_t b2, int32_t a1, int32_t a2) {
-    this->dsp_.add_filter({b0, b1, b2, a1, a2});
+  void add_equalizer_filter(int32_t gain, int32_t a1, int32_t a2) {
+    this->dsp_.add_filter({gain, a1, a2});
     this->has_equalizer_ = true;
   }
   /// The sample rate that the equalizer filters are for.
@@ -71,6 +71,7 @@ class DspSpeaker : public Component, public speaker::Speaker {
   Dsp dsp_;
   alignas(int32_t) uint8_t buffer_[CHUNK_FRAMES * MAX_CHANNELS * sizeof(int32_t)];
   bool equalized_{false};
+  uint32_t last_play_ms_{0};
 
   // Written by loop(), read by play() in the task of the caller
   std::atomic<int32_t> ceiling_{FULL_SCALE};
