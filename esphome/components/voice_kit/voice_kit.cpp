@@ -146,7 +146,7 @@ void VoiceKit::update_aec_reference_channels_() {
     return;
   }
   // Only once the XMOS is up and configured; never during a firmware update
-  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 4, 2)) {
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK) {
     return;
   }
   // Only on a change, and after write_pipeline_stages() (boot or update), which clears aec_ref_channels_sent_
