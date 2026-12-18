@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/log.h"
 
 namespace esphome {
 namespace voice_kit {
@@ -19,6 +20,12 @@ static const uint8_t CONFIGURATION_COMMAND_READ_BIT = 0x80;
 static const uint8_t DFU_COMMAND_READ_BIT = 0x80;
 
 static const uint16_t DFU_TIMEOUT_MS = 1000;
+// The chip restarts 100 ms after the reboot command and then needs up to 3 s to boot
+static const uint16_t DFU_REBOOT_TIMEOUT_MS = 10000;
+static const uint8_t DFU_MAX_ATTEMPTS = 3;
+// The tries cover 5 s, which is longer than the boot of the chip
+static const uint8_t VERSION_READ_TRIES = 10;
+static const uint16_t VERSION_READ_INTERVAL_MS = 500;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
 
 enum TransportProtocolReturnCode : uint8_t {
@@ -157,6 +164,9 @@ class VoiceKit : public Component, public i2c::I2CDevice {
 
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
 
+  /// Why the component failed. Empty while the component works.
+  const char *get_failure_reason() { return this->is_failed() ? LOG_STR_ARG(this->failure_reason_) : ""; }
+
  protected:
 #ifdef USE_VOICE_KIT_STATE_CALLBACK
   CallbackManager<void(DFUAutomationState, float, VoiceKitUpdaterStatus)> state_callback_{};
@@ -172,6 +182,11 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool dfu_reboot_();
   bool dfu_set_alternate_();
   bool dfu_check_if_ready_();
+
+  void reset_xmos_();
+  void read_version_();
+  bool retry_dfu_update_();
+  VoiceKitUpdaterStatus dfu_wait_for_new_version_(const LogString *reason, VoiceKitUpdaterStatus failed_status);
 
   PipelineStages channel_0_stage_;
   PipelineStages channel_1_stage_;
@@ -198,6 +213,11 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   uint32_t status_last_read_ms_{0};
   uint32_t update_start_time_{0};
   VoiceKitUpdaterStatus dfu_update_status_{UPDATE_OK};
+
+  const LogString *failure_reason_{LOG_STR("XMOS update: bad state")};
+  uint8_t version_read_tries_{0};
+  uint8_t update_attempts_{0};
+  bool reset_done_{false};
 };
 
 }  // namespace voice_kit
