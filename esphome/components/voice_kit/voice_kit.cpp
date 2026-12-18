@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 
 #include <cinttypes>
+#include <cmath>
 #include <cstring>
 
 namespace esphome {
@@ -69,6 +70,73 @@ void VoiceKit::loop() {
     default:
       break;
   }
+
+  this->update_aec_reference_gain_();
+}
+
+bool VoiceKit::firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const {
+  if (this->firmware_version_major_ != major) {
+    return this->firmware_version_major_ > major;
+  }
+  if (this->firmware_version_minor_ != minor) {
+    return this->firmware_version_minor_ > minor;
+  }
+  return this->firmware_version_patch_ >= patch;
+}
+
+float VoiceKit::aec_reference_gain_() {
+  if (!this->aec_ref_gain_tracking_) {
+    return 1.0f;
+  }
+#ifdef USE_AUDIO_DAC
+  if (this->audio_dac_ != nullptr) {
+    if (this->audio_dac_->is_muted()) {
+      return 0.0f;
+    }
+    // The AIC3204 driver's mapping (esphome/components/aic3204, write_volume_()): digital volume
+    // control codes -127..48 in 0.5 dB steps, i.e. -63.5..+24 dB, truncated toward zero.
+    const int8_t dvc_min_byte = -127;
+    const int8_t dvc_max_byte = 48;
+    int8_t code = dvc_min_byte + (this->audio_dac_->volume() * (dvc_max_byte - dvc_min_byte));
+    code = clamp<int8_t>(code, dvc_min_byte, dvc_max_byte);
+    return powf(10.0f, code * 0.5f / 20.0f);
+  }
+#endif
+  return 1.0f;
+}
+
+void VoiceKit::update_aec_reference_gain_() {
+#ifdef USE_AUDIO_DAC
+  // Without a DAC to follow, send nothing: the XMOS keeps its default gain of 1
+  if (this->audio_dac_ == nullptr) {
+    return;
+  }
+  // Only once the XMOS is up and configured; never during a firmware update
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 3, 104)) {
+    return;
+  }
+  // Only on a change, and after write_pipeline_stages() (boot or update), which clears aec_ref_gain_sent_
+  const float gain = this->aec_reference_gain_();
+  if (gain == this->aec_ref_gain_sent_) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (this->aec_ref_gain_write_failed_ && now - this->aec_ref_gain_failed_ms_ < 1000) {
+    return;  // retry a failed write once a second
+  }
+  uint8_t cmd[3 + sizeof(float)] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN,
+                                    sizeof(float)};
+  std::memcpy(&cmd[3], &gain, sizeof(float));
+  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to write the AEC reference gain");
+    this->aec_ref_gain_write_failed_ = true;
+    this->aec_ref_gain_failed_ms_ = now;
+    return;
+  }
+  this->aec_ref_gain_write_failed_ = false;
+  ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
+  this->aec_ref_gain_sent_ = gain;
+#endif
 }
 
 uint8_t VoiceKit::read_vnr() {
@@ -129,6 +197,10 @@ void VoiceKit::write_pipeline_stages() {
   if (error_code != i2c::ERROR_OK) {
     ESP_LOGE(TAG, "Failed to write channel 1 stage");
   }
+
+  // The XMOS starts at a reference gain of 1, so send ours again
+  this->xmos_configured_ = true;
+  this->aec_ref_gain_sent_ = -1.0f;
 }
 
 void VoiceKit::start_dfu_update() {
