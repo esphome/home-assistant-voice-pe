@@ -72,6 +72,7 @@ void VoiceKit::loop() {
   }
 
   this->update_aec_reference_gain_();
+  this->update_aec_reference_channels_();
 }
 
 bool VoiceKit::firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const {
@@ -139,6 +140,36 @@ void VoiceKit::update_aec_reference_gain_() {
 #endif
 }
 
+void VoiceKit::update_aec_reference_channels_() {
+  // Without the option, send nothing: the XMOS keeps its default of two channels
+  if (!this->aec_ref_mono_.has_value()) {
+    return;
+  }
+  // Only once the XMOS is up and configured; never during a firmware update
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 4, 2)) {
+    return;
+  }
+  // Only on a change, and after write_pipeline_stages() (boot or update), which clears aec_ref_channels_sent_
+  const uint8_t channels = this->aec_ref_mono_.value() ? 1 : 2;
+  if (channels == this->aec_ref_channels_sent_) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (this->aec_ref_channels_write_failed_ && now - this->aec_ref_channels_failed_ms_ < 1000) {
+    return;  // retry a failed write once a second
+  }
+  const uint8_t cmd[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS, 1, channels};
+  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to write the AEC reference channels");
+    this->aec_ref_channels_write_failed_ = true;
+    this->aec_ref_channels_failed_ms_ = now;
+    return;
+  }
+  this->aec_ref_channels_write_failed_ = false;
+  ESP_LOGD(TAG, "AEC reference channels: %u", channels);
+  this->aec_ref_channels_sent_ = channels;
+}
+
 uint8_t VoiceKit::read_vnr() {
   const uint8_t vnr_req[] = {CONFIGURATION_SERVICER_RESID,
                              CONFIGURATION_SERVICER_RESID_VNR_VALUE | CONFIGURATION_COMMAND_READ_BIT, 2};
@@ -201,6 +232,8 @@ void VoiceKit::write_pipeline_stages() {
   // The XMOS starts at a reference gain of 1, so send ours again
   this->xmos_configured_ = true;
   this->aec_ref_gain_sent_ = -1.0f;
+  // And at two reference channels
+  this->aec_ref_channels_sent_ = 0;
 }
 
 void VoiceKit::start_dfu_update() {
