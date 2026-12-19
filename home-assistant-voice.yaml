@@ -1754,6 +1754,16 @@ external_components:
     components:
       - voice_kit
     refresh: 0s
+  # ESPHome 2026.12.1 with the voice assistant changes of ESPHome dev: the newest API client replaces a stale one
+  # (esphome/esphome#24511), on top of esphome/esphome#24159 and esphome/esphome#24406.
+  # Remove this entry with the first ESPHome release that has these changes.
+  - source:
+      type: git
+      url: https://github.com/balloobbot/esphome
+      ref: e6352f537121b6fad13a9cec9a6366504545c5e9
+    components:
+      - speaker_source
+      - voice_assistant
 
 audio_dac:
   - platform: aic3204
