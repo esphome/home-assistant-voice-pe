@@ -92,7 +92,7 @@ CONFIG_SCHEMA = (
             ),
             # True turns on the two microphone filter of the XMOS firmware, which removes a
             # television or music in the room. XMOS firmware without the filter ignores it.
-            cv.Optional(CONF_MIC_FILTER): cv.templatable(cv.boolean),
+            cv.Optional(CONF_MIC_FILTER, default=False): cv.boolean,
             cv.Optional(CONF_FIRMWARE): cv.All(
                 {
                     cv.Required(CONF_URL): cv.url,
@@ -165,10 +165,7 @@ async def to_code(config):
 
     cg.add(var.set_channel_0_stage(config[CONF_CHANNEL_0_STAGE]))
     cg.add(var.set_channel_1_stage(config[CONF_CHANNEL_1_STAGE]))
-
-    if (mic_filter := config.get(CONF_MIC_FILTER)) is not None:
-        mic_filter = await cg.templatable(mic_filter, [], bool)
-        cg.add(var.set_mic_filter(mic_filter))
+    cg.add(var.set_mic_filter(config[CONF_MIC_FILTER]))
 
     if config_fw := config.get(CONF_FIRMWARE):
         firmware_version = config_fw[CONF_VERSION].split(".")

@@ -74,8 +74,9 @@ void VoiceKit::loop() {
 }
 
 void VoiceKit::update_mic_filter_() {
-  // Without the option, send nothing: the XMOS keeps the filter off
-  if (!this->mic_filter_.has_value() || this->mic_filter_state_ == MIC_FILTER_UNAVAILABLE) {
+  // The filter is off when the XMOS starts, so only "on" needs a command
+  if (!this->mic_filter_ || this->mic_filter_state_ == MIC_FILTER_UNAVAILABLE ||
+      this->mic_filter_state_ == MIC_FILTER_ON) {
     return;
   }
   // Never during a firmware update
@@ -102,17 +103,11 @@ void VoiceKit::update_mic_filter_() {
       this->mic_filter_state_ = filter_resp[1] ? MIC_FILTER_ON : MIC_FILTER_OFF;
     }
   } else {
-    const bool enabled = this->mic_filter_.value();
-    if (enabled == (this->mic_filter_state_ == MIC_FILTER_ON)) {
-      return;
-    }
-    const uint8_t filter_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER, 1, enabled};
+    const uint8_t filter_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER, 1, 1};
     done = this->write(filter_set, sizeof(filter_set)) == i2c::ERROR_OK;
     if (done) {
-      this->mic_filter_state_ = enabled ? MIC_FILTER_ON : MIC_FILTER_OFF;
-      // The filter starts with no hold
-      this->mic_filter_held_ = false;
-      ESP_LOGD(TAG, "Microphone filter: %s", ONOFF(enabled));
+      this->mic_filter_state_ = MIC_FILTER_ON;
+      ESP_LOGD(TAG, "Microphone filter: ON");
     }
   }
 
