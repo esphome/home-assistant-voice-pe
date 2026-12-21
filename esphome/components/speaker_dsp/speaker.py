@@ -28,6 +28,8 @@ CONF_Q = "q"
 CONF_RELEASE = "release"
 
 MAX_FILTERS = 4
+MAX_GAIN = 24
+DEFAULT_RELEASE = "150ms"
 COEFFICIENT_ONE = 1 << 29
 
 DspSpeaker = speaker_dsp_ns.class_("DspSpeaker", cg.Component, speaker.Speaker)
@@ -93,13 +95,18 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_BITS_PER_SAMPLE): cv.one_of(16, 32, int=True),
             cv.Required(CONF_NUM_CHANNELS): cv.int_range(min=1, max=2),
             cv.Required(CONF_SAMPLE_RATE): cv.int_range(min=8000, max=48000),
+            # Makes the audio louder. The limiter then also keeps the peaks at full scale, with or without the
+            # limiter option.
+            cv.Optional(CONF_GAIN): cv.templatable(
+                cv.All(cv.decibel, cv.float_range(min=0, max=MAX_GAIN))
+            ),
             # Keeps the peaks below the level where the gain of the DAC clips them
             cv.Optional(CONF_LIMITER): cv.Schema(
                 {
                     cv.Required(CONF_AUDIO_DAC): cv.use_id(audio_dac.AudioDac),
                     cv.Optional(CONF_ENABLED): cv.templatable(cv.boolean),
                     cv.Optional(
-                        CONF_RELEASE, default="150ms"
+                        CONF_RELEASE, default=DEFAULT_RELEASE
                     ): cv.positive_time_period_milliseconds,
                 }
             ),
@@ -144,17 +151,31 @@ async def to_code(config: ConfigType) -> None:
 
     sample_rate = config[CONF_SAMPLE_RATE]
 
-    if limiter := config.get(CONF_LIMITER):
-        dac = await cg.get_variable(limiter[CONF_AUDIO_DAC])
-        cg.add(var.set_limiter_audio_dac(dac))
-        release_frames = limiter[CONF_RELEASE].total_milliseconds * sample_rate / 1000
+    limiter = config.get(CONF_LIMITER)
+    gain = config.get(CONF_GAIN)
+
+    if limiter or gain is not None:
+        release = (
+            limiter[CONF_RELEASE]
+            if limiter
+            else cv.positive_time_period_milliseconds(DEFAULT_RELEASE)
+        )
+        release_frames = release.total_milliseconds * sample_rate / 1000
         step = 1 - math.exp(-1 / release_frames) if release_frames > 0 else 1
         cg.add(
             var.set_limiter_release_step(min(round(step * (1 << 32)), (1 << 32) - 1))
         )
+
+    if limiter:
+        dac = await cg.get_variable(limiter[CONF_AUDIO_DAC])
+        cg.add(var.set_limiter_audio_dac(dac))
         if (enabled := limiter.get(CONF_ENABLED)) is not None:
             enabled = await cg.templatable(enabled, [], bool)
             cg.add(var.set_limiter_enabled(enabled))
+
+    if gain is not None:
+        gain = await cg.templatable(gain, [], float)
+        cg.add(var.set_gain(gain))
 
     if equalizer := config.get(CONF_EQUALIZER):
         cg.add(var.set_equalizer_sample_rate(sample_rate))

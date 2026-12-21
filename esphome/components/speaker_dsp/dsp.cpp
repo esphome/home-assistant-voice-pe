@@ -125,13 +125,19 @@ template<typename T> void Dsp::equalize_(T *samples, size_t frames, uint8_t chan
 
 // The limiter has no look-ahead, so it adds no delay: the gain drops at once on a peak and comes back slowly.
 // All channels get the same gain. The channel count is a constant here, so that a frame stays in registers.
-template<typename T, uint8_t CHANNELS>
-DSP_INLINE int32_t limit(T *samples, size_t frames, int32_t gain, uint32_t release_step, int32_t ceiling) {
+// With BOOST the input gain acts first. The 24 bit range has room above full scale, so the limiter sees the peaks
+// that the sample format cannot hold.
+template<typename T, uint8_t CHANNELS, bool BOOST>
+DSP_INLINE int32_t limit(T *samples, size_t frames, int32_t gain, uint32_t release_step, int32_t ceiling,
+                         int32_t input_gain) {
   for (size_t frame = 0; frame < frames; frame++, samples += CHANNELS) {
     int32_t values[CHANNELS];
     int32_t peak = 0;
     for (uint8_t channel = 0; channel < CHANNELS; channel++) {
       values[channel] = load(samples[channel]);
+      if (BOOST) {
+        values[channel] = multiply_high(values[channel] << 5, input_gain);
+      }
       const int32_t magnitude = values[channel] < 0 ? -values[channel] : values[channel];
       if (magnitude > peak) {
         peak = magnitude;
@@ -148,28 +154,53 @@ DSP_INLINE int32_t limit(T *samples, size_t frames, int32_t gain, uint32_t relea
       for (uint8_t channel = 0; channel < CHANNELS; channel++) {
         store(samples[channel], multiply_high(values[channel] << 2, gain));
       }
+    } else if (BOOST) {
+      for (uint8_t channel = 0; channel < CHANNELS; channel++) {
+        store(samples[channel], values[channel]);
+      }
     }
   }
   return gain;
 }
 
-template<typename T> void Dsp::process_(T *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling) {
+template<typename T, bool BOOST>
+DSP_INLINE int32_t limit_frames(T *samples, size_t frames, uint8_t channels, int32_t gain, uint32_t release_step,
+                                int32_t ceiling, int32_t input_gain) {
+  if (channels == 1) {
+    return limit<T, 1, BOOST>(samples, frames, gain, release_step, ceiling, input_gain);
+  }
+  if (channels == 2) {
+    return limit<T, 2, BOOST>(samples, frames, gain, release_step, ceiling, input_gain);
+  }
+  return gain;
+}
+
+template<typename T>
+void Dsp::process_(T *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling, int32_t input_gain) {
   if (equalize) {
     this->equalize_(samples, frames, channels);
   }
-  if (channels == 1) {
-    this->state_.gain = limit<T, 1>(samples, frames, this->state_.gain, this->release_step_, ceiling);
-  } else if (channels == 2) {
-    this->state_.gain = limit<T, 2>(samples, frames, this->state_.gain, this->release_step_, ceiling);
+  if (input_gain == INPUT_GAIN_ONE) {
+    this->state_.gain =
+        limit_frames<T, false>(samples, frames, channels, this->state_.gain, this->release_step_, ceiling, input_gain);
+    return;
   }
+  // The largest positive sample of the formats is one step below full scale
+  if (ceiling > FULL_SCALE - 1) {
+    ceiling = FULL_SCALE - 1;
+  }
+  this->state_.gain =
+      limit_frames<T, true>(samples, frames, channels, this->state_.gain, this->release_step_, ceiling, input_gain);
 }
 
-void Dsp::process(int16_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling) {
-  this->process_(samples, frames, channels, equalize, ceiling);
+void Dsp::process(int16_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling,
+                  int32_t input_gain) {
+  this->process_(samples, frames, channels, equalize, ceiling, input_gain);
 }
 
-void Dsp::process(int32_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling) {
-  this->process_(samples, frames, channels, equalize, ceiling);
+void Dsp::process(int32_t *samples, size_t frames, uint8_t channels, bool equalize, int32_t ceiling,
+                  int32_t input_gain) {
+  this->process_(samples, frames, channels, equalize, ceiling, input_gain);
 }
 
 }  // namespace speaker_dsp
