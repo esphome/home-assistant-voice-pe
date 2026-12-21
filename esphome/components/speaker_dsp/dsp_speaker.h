@@ -32,6 +32,7 @@ class DspSpeaker : public Component, public speaker::Speaker {
   void start() override;
   void stop() override { this->output_speaker_->stop(); }
   void finish() override { this->output_speaker_->finish(); }
+  void drain() override { this->output_speaker_->drain(); }
 
   void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
   bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
@@ -58,6 +59,8 @@ class DspSpeaker : public Component, public speaker::Speaker {
   template<typename V> void set_equalizer_enabled(V enabled) { this->equalizer_enabled_ = enabled; }
 
  protected:
+  bool has_unplayed_audio() const override { return !this->output_speaker_->is_played_out(); }
+
   /// Copies frames to buffer_ and processes them there.
   void process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, bool equalize,
                 int32_t ceiling);
