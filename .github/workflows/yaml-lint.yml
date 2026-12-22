@@ -8,6 +8,9 @@ on:
       - "**.yml"
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   yamllint:
     name: 🧹 yamllint
