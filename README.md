@@ -10,8 +10,6 @@ If you need to re-install the firmware, [use this installer](https://esphome.git
 
 Edit the release on GitHub. Update the description with the changes since the last stable release. Home Assistant shows this description in the firmware update dialog. If the description is blank, the dialog keeps the original notes.
 
-Clear **Set as a pre-release**, select **Set as the latest release**, and save. Open [Update latest build](https://github.com/esphome/home-assistant-voice-pe/actions/workflows/update-latest.yml).
+Clear **Set as a pre-release**, select **Set as the latest release**, and save. Approve the production deployment in [Update latest build](https://github.com/esphome/home-assistant-voice-pe/actions/workflows/update-latest.yml). This publishes the tested firmware for both device variants without rebuilding it.
 
-Older tags such as `26.12.0` run a workflow that keeps the original notes. To publish revised notes for these tags, cancel the automatic run. Select **Run workflow**, choose `dev`, and enter the release tag. You can also run the workflow manually if no deployment appears.
-
-Approve the production deployment for the selected run. This publishes the tested firmware for both device variants without rebuilding it.
+If no deployment appears, select **Run workflow** on the same page. Choose `dev`, enter the release tag, and approve the production deployment.
