@@ -36,6 +36,8 @@ jobs:
     name: Update latest build version
     needs: check-latest
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     environment: production
     if: >-
       !cancelled() && (github.event_name == 'workflow_dispatch'
@@ -50,12 +52,19 @@ jobs:
     steps:
       - name: Download version manifest from R2
         run: curl -o manifest.json "https://firmware.esphome.io/home-assistant-voice-pe/${{ matrix.device }}/${VERSION}/manifest.json"
-      - name: Update paths
+      - name: Get current release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view --repo "$GITHUB_REPOSITORY" --json body -- "$VERSION" > release.json
+      - name: Update paths and release notes
         run: |
           mkdir output
-          jq --arg version "$VERSION" \
-              '.builds[].ota.path |= $version + "/" + . | (.builds[].parts // [])[].path |= $version + "/" + .' \
-              manifest.json > output/manifest.json
+          jq --arg version "$VERSION" --slurpfile release release.json '
+            ($release[0].body // "") as $notes
+            | .builds[].ota.path |= $version + "/" + .
+            | (.builds[].parts // [])[].path |= $version + "/" + .
+            | if $notes | test("\\S") then .builds[].ota.summary = $notes else . end
+          ' manifest.json > output/manifest.json
       - name: Upload updated manifest to R2
         uses: ryand56/r2-upload-action@b801a390acbdeb034c5e684ff5e1361c06639e7c  # v1.4
         with:
