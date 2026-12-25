@@ -4,10 +4,13 @@
 
 #include "dsp.h"
 
-#include "esphome/components/audio_dac/audio_dac.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+
+#ifdef USE_AUDIO_DAC
+#include "esphome/components/audio_dac/audio_dac.h"
+#endif
 
 #include <atomic>
 
@@ -45,10 +48,12 @@ class DspSpeaker : public Component, public speaker::Speaker {
   float get_volume() override { return this->output_speaker_->get_volume(); }
 
   void set_output_speaker(speaker::Speaker *speaker) { this->output_speaker_ = speaker; }
+#ifdef USE_AUDIO_DAC
   /// The DAC that the limiter follows. Without it, the limiter is off.
   void set_limiter_audio_dac(audio_dac::AudioDac *audio_dac) { this->audio_dac_ = audio_dac; }
   void set_limiter_release_step(uint32_t step) { this->dsp_.set_release_step(step); }
   template<typename V> void set_limiter_enabled(V enabled) { this->limiter_enabled_ = enabled; }
+#endif
   void add_equalizer_filter(int32_t gain, int32_t a1, int32_t a2) {
     this->dsp_.add_filter({gain, a1, a2});
     this->has_equalizer_ = true;
@@ -63,8 +68,11 @@ class DspSpeaker : public Component, public speaker::Speaker {
                 int32_t ceiling);
 
   speaker::Speaker *output_speaker_{nullptr};
+#ifdef USE_AUDIO_DAC
   audio_dac::AudioDac *audio_dac_{nullptr};
   TemplatableValue<bool> limiter_enabled_{};
+  float limiter_volume_{-2.0f};  // the DAC volume that ceiling_ is for
+#endif
   TemplatableValue<bool> equalizer_enabled_{};
 
   // Only play() uses these
@@ -78,7 +86,6 @@ class DspSpeaker : public Component, public speaker::Speaker {
   std::atomic<bool> equalize_{false};
 
   uint32_t equalizer_sample_rate_{0};
-  float limiter_volume_{-2.0f};  // the DAC volume that ceiling_ is for
   bool has_equalizer_{false};
 };
 

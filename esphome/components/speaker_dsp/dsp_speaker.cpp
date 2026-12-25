@@ -15,10 +15,12 @@ namespace speaker_dsp {
 
 static const char *const TAG = "speaker_dsp";
 
+#ifdef USE_AUDIO_DAC
 // The limiter keeps the peaks this far below the level where the DAC clips
 static const float LIMITER_MARGIN = 0.98f;
 // In place of the DAC volume while the limiter is off
 static const float LIMITER_OFF = -1.0f;
+#endif
 // Audio that comes after a pause of this length is a new sound: it does not get the limiter gain and the filter
 // history of the sound before it
 static const uint32_t NEW_SOUND_MS = 500;
@@ -30,11 +32,15 @@ void DspSpeaker::setup() {
 }
 
 void DspSpeaker::dump_config() {
+#ifdef USE_AUDIO_DAC
   ESP_LOGCONFIG(TAG,
                 "Speaker DSP:\n"
                 "  Limiter: %s\n"
                 "  Equalizer: %s",
                 YESNO(this->audio_dac_ != nullptr), YESNO(this->has_equalizer_));
+#else
+  ESP_LOGCONFIG(TAG, "Speaker DSP:\n  Equalizer: %s", YESNO(this->has_equalizer_));
+#endif
 }
 
 void DspSpeaker::loop() {
@@ -49,6 +55,7 @@ void DspSpeaker::loop() {
     this->state_ = speaker::STATE_STARTING;
   }
 
+#ifdef USE_AUDIO_DAC
   if (this->audio_dac_ != nullptr) {
     const bool enabled = !this->limiter_enabled_.has_value() || this->limiter_enabled_.value();
     const float volume = enabled ? this->audio_dac_->volume() : LIMITER_OFF;
@@ -67,6 +74,7 @@ void DspSpeaker::loop() {
       this->ceiling_ = ceiling < FULL_SCALE ? (int32_t) ceiling : FULL_SCALE;
     }
   }
+#endif
 
   if (this->has_equalizer_) {
     this->equalize_ = !this->equalizer_enabled_.has_value() || this->equalizer_enabled_.value();
