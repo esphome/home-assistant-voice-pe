@@ -38,7 +38,7 @@ esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
-  min_version: 2026.9.0
+  min_version: 2026.12.0
   on_boot:
     priority: 375
     then:
@@ -241,13 +241,15 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     disabled_by_default: true
-  # Internal switch to track when a timer is ringing on the device.
+  # On while a timer is ringing on the device. Turning it on from Home Assistant rings the device, turning it off stops the ringing.
   - platform: template
     id: timer_ringing
+    name: Timer ringing
+    icon: "mdi:timer-alert"
     optimistic: true
-    internal: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
+      - script.stop: timer_ringing_timeout
       # Disarm the stop wake word, unless something else can still be stopped
       - script.execute: update_stop_word
       - script.execute: disable_repeat
@@ -281,9 +283,7 @@ switch:
       - script.execute: ring_timer
       # Refresh LED
       - script.execute: control_leds
-      # If 15 minutes have passed and the timer is still ringing, stop it.
-      - delay: 15min
-      - switch.turn_off: timer_ringing
+      - script.execute: timer_ringing_timeout
   - platform: gpio
     pin: GPIO47
     id: internal_speaker_amp
@@ -1436,6 +1436,13 @@ script:
           priority: true
           sound_file: "timer_finished_sound"
 
+  # Stops the timer ringing after 15 minutes. Stopped when the ringing ends, so an earlier ring can't cut a later one short.
+  - id: timer_ringing_timeout
+    mode: restart
+    then:
+      - delay: 15min
+      - switch.turn_off: timer_ringing
+
   # Script executed when the timer is ringing, to repeat the timer finished sound.
   - id: enable_repeat_one
     then:
@@ -1632,7 +1639,7 @@ speaker:
 
 sendspin:
   id: sendspin_hub
-  task_stack_in_psram: false
+  task_stack_in_psram: true
 
 audio_file:
   - id: center_button_press_sound
@@ -1679,6 +1686,7 @@ media_source:
     buffer_size: 500000
   - platform: sendspin
     id: sendspin_media_source
+    task_stack_in_psram: true
     codecs: [FLAC, PCM]  # Prefer FLAC for Sendspin
     fixed_delay: 480 microseconds  # The AIC3204 DAC used, as configured, on the VPE delays audio by 480 microseconds
 
@@ -1753,15 +1761,6 @@ external_components:
     components:
       - voice_kit
     refresh: 0s
-  # Wake word audio (esphome/esphome#21885) until an ESPHome release includes it
-  - source:
-      type: git
-      url: https://github.com/esphome/esphome
-      ref: 92723c905c72b39a60a56bfc3f110284f0a72e6c
-    components:
-      - api
-      - micro_wake_word
-      - voice_assistant
 
 audio_dac:
   - platform: aic3204
