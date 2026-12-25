@@ -279,7 +279,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
       case UPDATE_VERIFY_NEW_VERSION:
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
-          if (!this->dfu_get_version_()) {
+          if (!this->dfu_get_version_() || !this->version_read_()) {
             return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: timeout after reboot"), UPDATE_TIMEOUT);
           }
         } else {
