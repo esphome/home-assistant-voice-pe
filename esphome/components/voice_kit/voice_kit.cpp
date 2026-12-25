@@ -166,8 +166,18 @@ void VoiceKit::update_aec_reference_channels_() {
     return;
   }
   this->aec_ref_channels_write_failed_ = false;
-  ESP_LOGD(TAG, "AEC reference channels: %u", channels);
   this->aec_ref_channels_sent_ = channels;
+
+  // The XMOS can acknowledge the I2C write even if its firmware lacks the command.
+  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID,
+                         CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS | CONFIGURATION_COMMAND_READ_BIT, 2};
+  uint8_t resp[2];
+  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE || resp[1] != channels) {
+    ESP_LOGW(TAG, "Could not confirm AEC reference channel count: %u", channels);
+    return;
+  }
+  ESP_LOGD(TAG, "AEC reference channels: %u", channels);
 }
 
 uint8_t VoiceKit::read_vnr() {
