@@ -29,10 +29,10 @@ void DspSpeaker::dump_config() {
 void DspSpeaker::loop() {
   // The users of this speaker read its state. The output speaker has the real state.
   if (this->output_speaker_->is_running()) {
-    this->state_ = speaker::STATE_RUNNING;
+    this->state_ = this->output_speaker_->is_played_out() ? speaker::STATE_IDLE : speaker::STATE_RUNNING;
   } else if (this->output_speaker_->is_stopped()) {
     this->state_ = speaker::STATE_STOPPED;
-  } else if (this->state_ == speaker::STATE_RUNNING) {
+  } else if (this->is_running()) {
     this->state_ = speaker::STATE_STOPPING;
   } else if (this->state_ == speaker::STATE_STOPPED) {
     this->state_ = speaker::STATE_STARTING;
