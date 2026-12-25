@@ -4,7 +4,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
 from esphome import automation, core, external_files
-from esphome.components import i2c
+from esphome.components import audio_dac, i2c
 from esphome.const import (
     CONF_ID,
     CONF_ON_ERROR,
@@ -19,6 +19,9 @@ from esphome.core import HexInt
 CODEOWNERS = ["@kbx81"]
 DEPENDENCIES = ["i2c"]
 
+CONF_AEC_REFERENCE_GAIN_TRACKING = "aec_reference_gain_tracking"
+CONF_AEC_REFERENCE_MONO = "aec_reference_mono"
+CONF_AUDIO_DAC = "audio_dac"
 CONF_FIRMWARE = "firmware"
 CONF_MD5 = "md5"
 CONF_ON_BEGIN = "on_begin"
@@ -89,6 +92,13 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_CHANNEL_1_STAGE, default="NS"): cv.enum(
                 PIPELINE_STAGES, upper=True
             ),
+            # The DAC whose volume (applied after the XMOS taps its AEC reference) and mute
+            # the AEC reference should follow. Needs XMOS firmware 1.3.104 or later.
+            cv.Optional(CONF_AUDIO_DAC): cv.use_id(audio_dac.AudioDac),
+            cv.Optional(CONF_AEC_REFERENCE_GAIN_TRACKING, default=True): cv.boolean,
+            # True while the speaker plays the sum of both channels: the AEC then gets one
+            # reference channel with their mean. Needs XMOS firmware 1.4.2 or later.
+            cv.Optional(CONF_AEC_REFERENCE_MONO): cv.templatable(cv.boolean),
             cv.Optional(CONF_FIRMWARE): cv.All(
                 {
                     cv.Required(CONF_URL): cv.url,
@@ -161,6 +171,14 @@ async def to_code(config):
 
     cg.add(var.set_channel_0_stage(config[CONF_CHANNEL_0_STAGE]))
     cg.add(var.set_channel_1_stage(config[CONF_CHANNEL_1_STAGE]))
+
+    if CONF_AUDIO_DAC in config:
+        dac = await cg.get_variable(config[CONF_AUDIO_DAC])
+        cg.add(var.set_audio_dac(dac))
+    cg.add(var.set_aec_reference_gain_tracking(config[CONF_AEC_REFERENCE_GAIN_TRACKING]))
+    if (mono := config.get(CONF_AEC_REFERENCE_MONO)) is not None:
+        mono = await cg.templatable(mono, [], bool)
+        cg.add(var.set_aec_reference_mono(mono))
 
     if config_fw := config.get(CONF_FIRMWARE):
         firmware_version = config_fw[CONF_VERSION].split(".")
