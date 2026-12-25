@@ -69,6 +69,78 @@ void VoiceKit::loop() {
     default:
       break;
   }
+
+  this->update_mic_filter_();
+}
+
+void VoiceKit::update_mic_filter_() {
+  // The filter is off when the XMOS starts, so only "on" needs a command
+  if (!this->mic_filter_ || this->mic_filter_state_ == MIC_FILTER_UNAVAILABLE ||
+      this->mic_filter_state_ == MIC_FILTER_ON) {
+    return;
+  }
+  // Never during a firmware update
+  if (this->dfu_update_status_ != UPDATE_OK) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (this->mic_filter_failures_ && now - this->mic_filter_failed_ms_ < 1000) {
+    return;  // try again once a second
+  }
+
+  if (this->mic_filter_state_ == MIC_FILTER_UNKNOWN) {
+    // XMOS firmware without the filter answers the read with an error status
+    const uint8_t filter_req[] = {CONFIGURATION_SERVICER_RESID,
+                                  CONFIGURATION_SERVICER_RESID_MIC_FILTER | CONFIGURATION_COMMAND_READ_BIT, 2};
+    uint8_t filter_resp[2];
+    auto error_code = this->write(filter_req, sizeof(filter_req));
+    if (error_code == i2c::ERROR_OK) {
+      error_code = this->read(filter_resp, sizeof(filter_resp));
+    }
+    if (error_code != i2c::ERROR_OK) {
+      // A failed transfer tells us nothing about filter support.
+      this->mic_filter_failures_ = 1;
+      this->mic_filter_failed_ms_ = now;
+      return;
+    }
+    this->mic_filter_failures_ = 0;
+    if (filter_resp[0] != CTRL_DONE) {
+      ESP_LOGI(TAG, "Microphone filter not available");
+      this->mic_filter_state_ = MIC_FILTER_UNAVAILABLE;
+      return;
+    }
+    this->mic_filter_state_ = filter_resp[1] ? MIC_FILTER_ON : MIC_FILTER_OFF;
+    return;
+  }
+
+  const uint8_t filter_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER, 1, 1};
+  if (this->write(filter_set, sizeof(filter_set)) == i2c::ERROR_OK) {
+    this->mic_filter_state_ = MIC_FILTER_ON;
+    this->mic_filter_failures_ = 0;
+    ESP_LOGD(TAG, "Microphone filter: ON");
+  } else if (++this->mic_filter_failures_ < 3) {
+    this->mic_filter_failed_ms_ = now;
+  } else {
+    ESP_LOGW(TAG, "Failed to enable the microphone filter");
+    this->mic_filter_state_ = MIC_FILTER_UNAVAILABLE;
+    this->mic_filter_failures_ = 0;
+  }
+}
+
+void VoiceKit::set_mic_filter_hold(bool hold) {
+  // A hold has an effect only while the filter is on. A command has several end events: only the first one sends
+  // the release.
+  if (this->mic_filter_state_ != MIC_FILTER_ON || this->dfu_update_status_ != UPDATE_OK ||
+      (!hold && !this->mic_filter_held_)) {
+    return;
+  }
+  const uint8_t hold_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD, 1, hold};
+  if (this->write(hold_set, sizeof(hold_set)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to write the microphone filter hold");
+    return;
+  }
+  this->mic_filter_held_ = hold;
+  ESP_LOGD(TAG, "Microphone filter hold: %s", ONOFF(hold));
 }
 
 uint8_t VoiceKit::read_vnr() {
@@ -129,6 +201,11 @@ void VoiceKit::write_pipeline_stages() {
   if (error_code != i2c::ERROR_OK) {
     ESP_LOGE(TAG, "Failed to write channel 1 stage");
   }
+
+  // The XMOS is up, after a boot or an update: ask it for the filter, which starts off and with no hold
+  this->mic_filter_state_ = MIC_FILTER_UNKNOWN;
+  this->mic_filter_failures_ = 0;
+  this->mic_filter_held_ = false;
 }
 
 void VoiceKit::start_dfu_update() {
