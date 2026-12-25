@@ -35,6 +35,12 @@ void VoiceKit::read_version_() {
     if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
       if (this->reset_done_) {
         this->failure_reason_ = LOG_STR("XMOS unresponsive");
+#ifdef USE_VOICE_KIT_STATE_CALLBACK
+        if (this->update_attempts_ > 0) {
+          this->state_callback_.call(DFU_ERROR, this->bytes_written_ * 100.0f / this->firmware_bin_length_,
+                                     UPDATE_READ_VERSION_ERROR);
+        }
+#endif
         this->mark_failed(this->failure_reason_);
         return;
       }
