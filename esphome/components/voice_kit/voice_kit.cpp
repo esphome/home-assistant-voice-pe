@@ -88,7 +88,6 @@ void VoiceKit::update_mic_filter_() {
     return;  // try again once a second
   }
 
-  bool done;
   if (this->mic_filter_state_ == MIC_FILTER_UNKNOWN) {
     // XMOS firmware without the filter answers the read with an error status
     const uint8_t filter_req[] = {CONFIGURATION_SERVICER_RESID,
@@ -98,26 +97,31 @@ void VoiceKit::update_mic_filter_() {
     if (error_code == i2c::ERROR_OK) {
       error_code = this->read(filter_resp, sizeof(filter_resp));
     }
-    done = error_code == i2c::ERROR_OK && filter_resp[0] == CTRL_DONE;
-    if (done) {
-      this->mic_filter_state_ = filter_resp[1] ? MIC_FILTER_ON : MIC_FILTER_OFF;
+    if (error_code != i2c::ERROR_OK || filter_resp[0] == CTRL_WAIT) {
+      // A failed transfer or a busy chip tells us nothing about filter support.
+      this->mic_filter_failures_ = 1;
+      this->mic_filter_failed_ms_ = now;
+      return;
     }
-  } else {
-    const uint8_t filter_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER, 1, 1};
-    done = this->write(filter_set, sizeof(filter_set)) == i2c::ERROR_OK;
-    if (done) {
-      this->mic_filter_state_ = MIC_FILTER_ON;
-      ESP_LOGD(TAG, "Microphone filter: ON");
+    this->mic_filter_failures_ = 0;
+    if (filter_resp[0] != CTRL_DONE) {
+      ESP_LOGI(TAG, "Microphone filter not available");
+      this->mic_filter_state_ = MIC_FILTER_UNAVAILABLE;
+      return;
     }
+    this->mic_filter_state_ = filter_resp[1] ? MIC_FILTER_ON : MIC_FILTER_OFF;
+    return;
   }
 
-  if (done) {
+  const uint8_t filter_set[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_MIC_FILTER, 1, 1};
+  if (this->write(filter_set, sizeof(filter_set)) == i2c::ERROR_OK) {
+    this->mic_filter_state_ = MIC_FILTER_ON;
     this->mic_filter_failures_ = 0;
+    ESP_LOGD(TAG, "Microphone filter: ON");
   } else if (++this->mic_filter_failures_ < 3) {
     this->mic_filter_failed_ms_ = now;
   } else {
-    // Stop until the next configure of the chip, so that a firmware without the filter gets no stream of commands
-    ESP_LOGD(TAG, "Microphone filter not available");
+    ESP_LOGW(TAG, "Failed to enable the microphone filter");
     this->mic_filter_state_ = MIC_FILTER_UNAVAILABLE;
     this->mic_filter_failures_ = 0;
   }
