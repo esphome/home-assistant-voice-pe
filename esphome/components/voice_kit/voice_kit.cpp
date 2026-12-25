@@ -97,8 +97,8 @@ void VoiceKit::update_mic_filter_() {
     if (error_code == i2c::ERROR_OK) {
       error_code = this->read(filter_resp, sizeof(filter_resp));
     }
-    if (error_code != i2c::ERROR_OK || filter_resp[0] == CTRL_WAIT) {
-      // A failed transfer or a busy chip tells us nothing about filter support.
+    if (error_code != i2c::ERROR_OK) {
+      // A failed transfer tells us nothing about filter support.
       this->mic_filter_failures_ = 1;
       this->mic_filter_failed_ms_ = now;
       return;
