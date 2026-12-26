@@ -38,7 +38,7 @@ esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
-  min_version: 2026.12.0
+  min_version: 2027.1.0
   on_boot:
     priority: 375
     then:
@@ -213,13 +213,13 @@ switch:
           condition:
             binary_sensor.is_off: hardware_mute_switch
           then:
-            - microphone.mute:
+            - microphone.mute: i2s_mics
     turn_off_action:
       - if:
           condition:
             binary_sensor.is_off: hardware_mute_switch
           then:
-            - microphone.unmute:
+            - microphone.unmute: i2s_mics
     on_turn_on:
       - script.execute: control_leds
     on_turn_off:
@@ -546,7 +546,7 @@ binary_sensor:
           id: play_sound
           priority: false
           sound_file: "mute_switch_off_sound"
-      - microphone.unmute:
+      - microphone.unmute: i2s_mics
   # Audio Jack Plugged sensor
   - platform: gpio
     id: jack_plugged
@@ -1597,6 +1597,10 @@ microphone:
     i2s_mode: secondary
     i2s_audio_id: i2s_input
     channel: stereo
+  - platform: resampler
+    id: reference_16k
+    microphone: reference_microphone
+    sample_rate: 16000
 
 speaker:
   # Hardware speaker output
@@ -1613,10 +1617,18 @@ speaker:
     buffer_duration: 100ms
     audio_dac: aic3204_dac
 
+  # Gives the audio that leaves the device to the playback rejection of the stop word
+  - platform: loopback
+    id: reference_loopback
+    output_speaker: i2s_audio_speaker
+    sample_rate: 48000
+    microphone:
+      id: reference_microphone
+
   # Virtual speakers to combine the announcement and media streams together into one output
   - platform: mixer
     id: mixing_speaker
-    output_speaker: i2s_audio_speaker
+    output_speaker: reference_loopback
     num_channels: 2
     task_stack_in_psram: true
     source_speakers:
@@ -1784,6 +1796,10 @@ micro_wake_word:
     - model: https://github.com/kahrendt/microWakeWord/releases/download/stop/stop.json
       id: stop
       internal: true
+  # The device must not stop itself when its own audio contains "stop"
+  playback_rejection:
+    model: stop
+    microphone: reference_16k
   vad:
   on_wake_word_detected:
     # If the wake word is detected when the device is muted (Possible with the software mute switch): Do nothing
