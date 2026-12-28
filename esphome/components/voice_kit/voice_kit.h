@@ -7,6 +7,10 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#ifdef USE_AUDIO_DAC
+#include "esphome/components/audio_dac/audio_dac.h"
+#endif
+
 namespace esphome {
 namespace voice_kit {
 
@@ -51,6 +55,7 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_VNR_VALUE = 0x00,
   CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE = 0x30,
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
+  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,  // firmware 1.3.104+: float32 linear gain
 };
 
 enum PipelineStages : uint8_t {
@@ -162,6 +167,14 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   void write_pipeline_stages();
   uint8_t read_vnr();
 
+#ifdef USE_AUDIO_DAC
+  /// The DAC whose volume and mute the XMOS AEC reference should follow (XMOS firmware 1.3.104+).
+  void set_audio_dac(audio_dac::AudioDac *audio_dac) { this->audio_dac_ = audio_dac; }
+#endif
+  /// With tracking off, the AEC reference gain is held at 1 (the stock behaviour), for A/B tests.
+  void set_aec_reference_gain_tracking(bool tracking) { this->aec_ref_gain_tracking_ = tracking; }
+  bool get_aec_reference_gain_tracking() const { return this->aec_ref_gain_tracking_; }
+
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
 
   /// Why the component failed. Empty while the component works.
@@ -190,6 +203,18 @@ class VoiceKit : public Component, public i2c::I2CDevice {
 
   PipelineStages channel_0_stage_;
   PipelineStages channel_1_stage_;
+
+  bool firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const;
+  float aec_reference_gain_();
+  void update_aec_reference_gain_();
+#ifdef USE_AUDIO_DAC
+  audio_dac::AudioDac *audio_dac_{nullptr};
+#endif
+  bool aec_ref_gain_tracking_{true};
+  bool xmos_configured_{false};  // set once the pipeline stages are written after boot or an update
+  float aec_ref_gain_sent_{-1.0f};  // -1: not sent since the XMOS was configured
+  bool aec_ref_gain_write_failed_{false};
+  uint32_t aec_ref_gain_failed_ms_{0};
 
   GPIOPin *reset_pin_;
 
