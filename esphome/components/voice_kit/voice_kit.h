@@ -5,6 +5,11 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
+#ifdef USE_AUDIO_DAC
+#include "esphome/components/audio_dac/audio_dac.h"
+#endif
 
 namespace esphome {
 namespace voice_kit {
@@ -19,6 +24,12 @@ static const uint8_t CONFIGURATION_COMMAND_READ_BIT = 0x80;
 static const uint8_t DFU_COMMAND_READ_BIT = 0x80;
 
 static const uint16_t DFU_TIMEOUT_MS = 1000;
+// The chip restarts 100 ms after the reboot command and then needs up to 3 s to boot
+static const uint16_t DFU_REBOOT_TIMEOUT_MS = 10000;
+static const uint8_t DFU_MAX_ATTEMPTS = 3;
+// The tries cover 5 s, which is longer than the boot of the chip
+static const uint8_t VERSION_READ_TRIES = 10;
+static const uint16_t VERSION_READ_INTERVAL_MS = 500;
 static const uint16_t MAX_XFER = 128;  // maximum number of bytes we can transfer per block
 
 enum TransportProtocolReturnCode : uint8_t {
@@ -44,6 +55,7 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_VNR_VALUE = 0x00,
   CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE = 0x30,
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
+  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,  // firmware 1.3.104+: float32 linear gain
   CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,       // uint8: 1 = the two microphone filter is on
   CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,  // uint8, write only: 1 = hold, 0 = release
 };
@@ -164,6 +176,14 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   void write_pipeline_stages();
   uint8_t read_vnr();
 
+#ifdef USE_AUDIO_DAC
+  /// The DAC whose volume and mute the XMOS AEC reference should follow (XMOS firmware 1.3.104+).
+  void set_audio_dac(audio_dac::AudioDac *audio_dac) { this->audio_dac_ = audio_dac; }
+#endif
+  /// With tracking off, the AEC reference gain is held at 1 (the stock behaviour), for A/B tests.
+  void set_aec_reference_gain_tracking(bool tracking) { this->aec_ref_gain_tracking_ = tracking; }
+  bool get_aec_reference_gain_tracking() const { return this->aec_ref_gain_tracking_; }
+
   /// True turns on the two microphone filter of the XMOS firmware, which removes a television or music in the room.
   void set_mic_filter(bool mic_filter) { this->mic_filter_ = mic_filter; }
   /// Holds the filter from the wake word to the end of the command, so that it does not learn the voice of the
@@ -171,6 +191,9 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   void set_mic_filter_hold(bool hold);
 
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
+
+  /// Why the component failed. Empty while the component works.
+  const char *get_failure_reason() { return this->is_failed() ? LOG_STR_ARG(this->failure_reason_) : ""; }
 
  protected:
 #ifdef USE_VOICE_KIT_STATE_CALLBACK
@@ -188,8 +211,25 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool dfu_set_alternate_();
   bool dfu_check_if_ready_();
 
+  void reset_xmos_();
+  void read_version_();
+  bool retry_dfu_update_();
+  VoiceKitUpdaterStatus dfu_wait_for_new_version_(const LogString *reason, VoiceKitUpdaterStatus failed_status);
+
   PipelineStages channel_0_stage_;
   PipelineStages channel_1_stage_;
+
+  bool firmware_at_least_(uint8_t major, uint8_t minor, uint8_t patch) const;
+  float aec_reference_gain_();
+  void update_aec_reference_gain_();
+#ifdef USE_AUDIO_DAC
+  audio_dac::AudioDac *audio_dac_{nullptr};
+#endif
+  bool aec_ref_gain_tracking_{true};
+  bool xmos_configured_{false};  // set once the pipeline stages are written after boot or an update
+  float aec_ref_gain_sent_{-1.0f};  // -1: not sent since the XMOS was configured
+  bool aec_ref_gain_write_failed_{false};
+  uint32_t aec_ref_gain_failed_ms_{0};
 
   void update_mic_filter_();
   bool mic_filter_{false};
@@ -220,6 +260,11 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   uint32_t status_last_read_ms_{0};
   uint32_t update_start_time_{0};
   VoiceKitUpdaterStatus dfu_update_status_{UPDATE_OK};
+
+  const LogString *failure_reason_{LOG_STR("XMOS update: bad state")};
+  uint8_t version_read_tries_{0};
+  uint8_t update_attempts_{0};
+  bool reset_done_{false};
 };
 
 }  // namespace voice_kit
