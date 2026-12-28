@@ -13,6 +13,10 @@ packages:
         - ble.enable:
   home-assistant-voice: !include home-assistant-voice.yaml
 
+substitutions:
+  # The folder of the update manifests. The 8 MB build sets its own folder.
+  firmware_manifest_folder: https://firmware.esphome.io/home-assistant-voice-pe/home-assistant-voice
+
 esphome:
   project:
     name: Nabu Casa.Home Assistant Voice PE
@@ -28,7 +32,7 @@ update:
   - platform: http_request
     name: None
     id: update_http_request
-    source: https://firmware.esphome.io/home-assistant-voice-pe/home-assistant-voice/manifest.json
+    source: ${firmware_manifest_folder}/manifest.json
 
 dashboard_import:
   package_import_url: github://esphome/home-assistant-voice-pe/home-assistant-voice.yaml
@@ -67,9 +71,9 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       - logger.log: "OTA updates set to use Beta firmware"
-      - lambda: id(update_http_request).set_source_url("https://firmware.esphome.io/home-assistant-voice-pe/home-assistant-voice/manifest-beta.json");
+      - lambda: id(update_http_request).set_source_url("${firmware_manifest_folder}/manifest-beta.json");
       - component.update: update_http_request
     on_turn_off:
       - logger.log: "OTA updates set to use Production firmware"
-      - lambda: id(update_http_request).set_source_url("https://firmware.esphome.io/home-assistant-voice-pe/home-assistant-voice/manifest.json");
+      - lambda: id(update_http_request).set_source_url("${firmware_manifest_folder}/manifest.json");
       - component.update: update_http_request

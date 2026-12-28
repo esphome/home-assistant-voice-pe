@@ -10,9 +10,8 @@ esphome:
 esp32:
   flash_size: 8MB
 
-update:
-  - id: !extend update_http_request
-    source: https://firmware.esphome.io/home-assistant-voice-pe/ha-voice-8mb/manifest.json
+substitutions:
+  firmware_manifest_folder: https://firmware.esphome.io/home-assistant-voice-pe/ha-voice-8mb
 
 dashboard_import:
   package_import_url: github://esphome/home-assistant-voice-pe/home-assistant-voice.8mb.yaml
