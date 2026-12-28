@@ -1620,6 +1620,7 @@ speaker:
   # Gives the audio that leaves the device to the playback rejection of the stop word
   - platform: loopback
     id: reference_loopback
+    task_stack_in_psram: true
     output_speaker: i2s_audio_speaker
     sample_rate: 48000
     microphone:
@@ -1781,6 +1782,8 @@ audio_dac:
 
 micro_wake_word:
   id: mww
+  # Away from the task of the loopback speaker, which runs on core 1
+  task_core: 0
   microphone:
     microphone: i2s_mics
     channels: 1
