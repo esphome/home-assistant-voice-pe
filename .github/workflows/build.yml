@@ -18,7 +18,7 @@ permissions: {}
 jobs:
   build-firmware:
     name: Build Firmware
-    uses: esphome/workflows/.github/workflows/build.yml@025a1e6255610c498ed590403b7e510b69e474df  # 2026.4.1
+    uses: esphome/workflows/.github/workflows/build.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
     permissions:
       contents: read  # check out the configuration
     with:
@@ -69,7 +69,7 @@ jobs:
     name: Upload to R2
     needs:
       - build-firmware
-    uses: esphome/workflows/.github/workflows/upload-to-r2.yml@025a1e6255610c498ed590403b7e510b69e474df  # 2026.4.1
+    uses: esphome/workflows/.github/workflows/upload-to-r2.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
     with:
       directory: ${{ github.event.repository.name }}
     secrets: inherit
@@ -90,7 +90,7 @@ jobs:
   upload-to-release:
     name: Upload to Release
     if: github.event_name == 'release'
-    uses: esphome/workflows/.github/workflows/upload-to-gh-release.yml@025a1e6255610c498ed590403b7e510b69e474df  # 2026.4.1
+    uses: esphome/workflows/.github/workflows/upload-to-gh-release.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
     permissions:
       contents: write  # upload the release assets
     needs:
@@ -101,7 +101,7 @@ jobs:
   promote-beta:
     name: Promote to Beta
     if: github.event_name == 'release'
-    uses: esphome/workflows/.github/workflows/promote-r2.yml@025a1e6255610c498ed590403b7e510b69e474df  # 2026.4.1
+    uses: esphome/workflows/.github/workflows/promote-r2.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
     needs:
       - upload-to-r2
     with:
@@ -114,7 +114,7 @@ jobs:
   promote-prod:
     name: Promote to Production
     if: github.event_name == 'release' && github.event.release.prerelease == false
-    uses: esphome/workflows/.github/workflows/promote-r2.yml@025a1e6255610c498ed590403b7e510b69e474df  # 2026.4.1
+    uses: esphome/workflows/.github/workflows/promote-r2.yml@d15f17137d75eb3dd525f0d06ba531f93687bffc  # 2026.12.3
     needs:
       - upload-to-r2
     with:
