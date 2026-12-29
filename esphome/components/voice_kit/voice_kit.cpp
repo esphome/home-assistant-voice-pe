@@ -31,7 +31,8 @@ void VoiceKit::reset_xmos_() {
 }
 
 void VoiceKit::read_version_() {
-  if (!this->dfu_get_version_()) {
+  // An answer of all zeros passes the status check of dfu_get_version_(), so version 0.0.0 is a failed read
+  if (!this->dfu_get_version_() || !this->version_read_()) {
     if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
       if (this->reset_done_) {
         this->failure_reason_ = LOG_STR("XMOS unresponsive");
@@ -356,7 +357,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
       case UPDATE_VERIFY_NEW_VERSION:
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
-          if (!this->dfu_get_version_()) {
+          if (!this->dfu_get_version_() || !this->version_read_()) {
             return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: timeout after reboot"), UPDATE_TIMEOUT);
           }
         } else {
