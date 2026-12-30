@@ -154,6 +154,11 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # True while a response or an announcement plays, and for a short time after it
+  - id: device_speaking
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   # Global variable tracking if the dial was recently touched.
   - id: dial_touched
     type: bool
@@ -1527,7 +1532,12 @@ script:
       # These cutoffs apply only to the specific models included in the firmware: okay_nabu@20241226.3, hey_jarvis@v2, hey_mycroft@v2
       - lambda: |-
           const StringRef sensitivity = id(wake_word_sensitivity).current_option();
-          if (id(va).is_wake_word_audio_active() && !id(timer_ringing).state) {
+          if (id(device_speaking) && !id(timer_ringing).state) {
+            // Only the stop wake word can trigger while the device speaks: no average is above 255
+            id(okay_nabu).set_probability_cutoff(255);
+            id(hey_jarvis).set_probability_cutoff(255);
+            id(hey_mycroft).set_probability_cutoff(255);
+          } else if (id(va).is_wake_word_audio_active() && !id(timer_ringing).state) {
             uint8_t cutoff = 102;                         // 0.40
             if (sensitivity == "Slightly sensitive") {
               cutoff = 128;                               // 0.50
@@ -1550,6 +1560,25 @@ script:
             id(hey_jarvis).set_probability_cutoff(212);   // 0.83 -> 1.502 FAPH on DipCo
             id(hey_mycroft).set_probability_cutoff(237);  // 0.93 -> 1.878 FAPH on DipCo
           }
+
+  # Tracks if a response or an announcement plays. The sound of a ringing timer does not count.
+  - id: update_device_speaking
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - media_player.is_announcing:
+                  id: external_media_player
+              - switch.is_off: timer_ringing
+          then:
+            - lambda: id(device_speaking) = true;
+          else:
+            # The models still hold the last words of the device. Saying a wake word takes longer than this delay,
+            # so one that starts after the playback still triggers.
+            - delay: 500ms
+            - lambda: id(device_speaking) = false;
+      - script.execute: apply_wake_word_sensitivity
 
   # Arms the stop wake word whenever there is something it can stop: a ringing timer, a voice
   # assistant run that is thinking or replying, or an announcement played outside of a run.
@@ -1759,6 +1788,7 @@ media_player:
                 decibel_reduction: 0
                 duration: 1.0s
       - script.execute: update_stop_word
+      - script.execute: update_device_speaking
 
 voice_kit:
   id: voice_kit_component
