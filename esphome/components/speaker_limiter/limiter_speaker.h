@@ -2,9 +2,8 @@
 
 #ifdef USE_ESP32
 
-#include "dsp.h"
+#include "limiter.h"
 
-#include "esphome/components/audio_dac/audio_dac.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -12,7 +11,7 @@
 #include <atomic>
 
 namespace esphome {
-namespace speaker_dsp {
+namespace speaker_limiter {
 
 // Audio goes to the output speaker in parts of this size. When the output speaker takes only a part, the work on
 // the rest is lost.
@@ -20,7 +19,7 @@ static const size_t CHUNK_FRAMES = 256;
 
 /// A speaker that changes the audio on its way to another speaker: a peak limiter that keeps the audio below
 /// the level where the gain of the DAC clips it. It adds no delay and holds no audio.
-class DspSpeaker : public Component, public speaker::Speaker {
+class LimiterSpeaker : public Component, public speaker::Speaker {
  public:
   void setup() override;
   void loop() override;
@@ -46,10 +45,8 @@ class DspSpeaker : public Component, public speaker::Speaker {
   float get_volume() override { return this->output_speaker_->get_volume(); }
 
   void set_output_speaker(speaker::Speaker *speaker) { this->output_speaker_ = speaker; }
-  /// The DAC that the limiter follows.
-  void set_limiter_audio_dac(audio_dac::AudioDac *audio_dac) { this->audio_dac_ = audio_dac; }
-  void set_limiter_release_step(uint32_t step) { this->dsp_.set_release_step(step); }
-  template<typename V> void set_limiter_enabled(V enabled) { this->limiter_enabled_ = enabled; }
+  void set_release_step(uint32_t step) { this->limiter_.set_release_step(step); }
+  template<typename V> void set_enabled(V enabled) { this->enabled_ = enabled; }
 
  protected:
   bool has_unplayed_audio() const override { return !this->output_speaker_->is_played_out(); }
@@ -58,12 +55,11 @@ class DspSpeaker : public Component, public speaker::Speaker {
   void process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, int32_t ceiling);
 
   speaker::Speaker *output_speaker_{nullptr};
-  audio_dac::AudioDac *audio_dac_{nullptr};
-  TemplatableValue<bool> limiter_enabled_{};
-  float limiter_volume_{-2.0f};  // the DAC volume that ceiling_ is for
+  TemplatableValue<bool> enabled_{};
+  float ceiling_volume_{-2.0f};  // the DAC volume that ceiling_ is for
 
   // Only play() uses these
-  Dsp dsp_;
+  Limiter limiter_;
   alignas(int32_t) uint8_t buffer_[CHUNK_FRAMES * MAX_CHANNELS * sizeof(int32_t)];
   uint32_t last_play_ms_{0};
 
@@ -71,7 +67,7 @@ class DspSpeaker : public Component, public speaker::Speaker {
   std::atomic<int32_t> ceiling_{FULL_SCALE};
 };
 
-}  // namespace speaker_dsp
+}  // namespace speaker_limiter
 }  // namespace esphome
 
 #endif
