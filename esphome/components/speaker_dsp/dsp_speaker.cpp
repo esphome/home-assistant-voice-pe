@@ -15,14 +15,13 @@ namespace speaker_dsp {
 
 static const char *const TAG = "speaker_dsp";
 
-#ifdef USE_AUDIO_DAC
-// The limiter keeps the peaks this far below the level where the DAC clips
-static const float LIMITER_MARGIN = 0.98f;
+// The limiter keeps the peaks 1.7 dB below the level where the DAC clips. The signal between the samples can go higher
+// than the samples, and a filter in the DAC can raise a peak.
+static const float LIMITER_MARGIN = 0.8246f;
 // In place of the DAC volume while the limiter is off
 static const float LIMITER_OFF = -1.0f;
-#endif
-// Audio that comes after a pause of this length is a new sound: it does not get the limiter gain and the filter
-// history of the sound before it
+// Audio that comes after a pause of this length is a new sound: it does not get the limiter gain of the
+// sound before it
 static const uint32_t NEW_SOUND_MS = 500;
 
 void DspSpeaker::setup() {
@@ -31,17 +30,7 @@ void DspSpeaker::setup() {
   });
 }
 
-void DspSpeaker::dump_config() {
-#ifdef USE_AUDIO_DAC
-  ESP_LOGCONFIG(TAG,
-                "Speaker DSP:\n"
-                "  Limiter: %s\n"
-                "  Equalizer: %s",
-                YESNO(this->audio_dac_ != nullptr), YESNO(this->has_equalizer_));
-#else
-  ESP_LOGCONFIG(TAG, "Speaker DSP:\n  Equalizer: %s", YESNO(this->has_equalizer_));
-#endif
-}
+void DspSpeaker::dump_config() { ESP_LOGCONFIG(TAG, "Speaker DSP"); }
 
 void DspSpeaker::loop() {
   // The users of this speaker read its state. The output speaker has the real state.
@@ -55,29 +44,21 @@ void DspSpeaker::loop() {
     this->state_ = speaker::STATE_STARTING;
   }
 
-#ifdef USE_AUDIO_DAC
-  if (this->audio_dac_ != nullptr) {
-    const bool enabled = !this->limiter_enabled_.has_value() || this->limiter_enabled_.value();
-    const float volume = enabled ? this->audio_dac_->volume() : LIMITER_OFF;
-    if (volume != this->limiter_volume_) {
-      this->limiter_volume_ = volume;
-      float ceiling = FULL_SCALE;
-      if (enabled) {
-        // The AIC3204 driver's mapping (esphome/components/aic3204, write_volume_()): digital volume control codes
-        // -127..48 in 0.5 dB steps, truncated toward zero. Above 0 dB the DAC clips a full scale signal.
-        const int8_t dvc_min_byte = -127;
-        const int8_t dvc_max_byte = 48;
-        int8_t code = dvc_min_byte + (volume * (dvc_max_byte - dvc_min_byte));
-        code = clamp<int8_t>(code, dvc_min_byte, dvc_max_byte);
-        ceiling = LIMITER_MARGIN * FULL_SCALE / powf(10.0f, code * 0.5f / 20.0f);
-      }
-      this->ceiling_ = ceiling < FULL_SCALE ? (int32_t) ceiling : FULL_SCALE;
+  const bool enabled = !this->limiter_enabled_.has_value() || this->limiter_enabled_.value();
+  const float volume = enabled ? this->audio_dac_->volume() : LIMITER_OFF;
+  if (volume != this->limiter_volume_) {
+    this->limiter_volume_ = volume;
+    float ceiling = FULL_SCALE;
+    if (enabled) {
+      // The AIC3204 driver's mapping (esphome/components/aic3204, write_volume_()): digital volume control codes
+      // -127..48 in 0.5 dB steps, truncated toward zero. Above 0 dB the DAC clips a full scale signal.
+      const int8_t dvc_min_byte = -127;
+      const int8_t dvc_max_byte = 48;
+      int8_t code = dvc_min_byte + (volume * (dvc_max_byte - dvc_min_byte));
+      code = clamp<int8_t>(code, dvc_min_byte, dvc_max_byte);
+      ceiling = LIMITER_MARGIN * FULL_SCALE / powf(10.0f, code * 0.5f / 20.0f);
     }
-  }
-#endif
-
-  if (this->has_equalizer_) {
-    this->equalize_ = !this->equalizer_enabled_.has_value() || this->equalizer_enabled_.value();
+    this->ceiling_ = ceiling < FULL_SCALE ? (int32_t) ceiling : FULL_SCALE;
   }
 }
 
@@ -104,7 +85,6 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
 
   const uint8_t channels = this->audio_stream_info_.get_channels();
   const uint8_t bytes_per_sample = this->audio_stream_info_.get_bits_per_sample() / 8;
-  const bool equalize = this->equalize_ && this->audio_stream_info_.get_sample_rate() == this->equalizer_sample_rate_;
   const int32_t ceiling = this->ceiling_;
 
   const uint32_t now = millis();
@@ -113,13 +93,8 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   }
   this->last_play_ms_ = now;
 
-  if (equalize != this->equalized_) {
-    this->equalized_ = equalize;
-    this->dsp_.reset_filters();
-  }
-
   const bool supported = channels >= 1 && channels <= MAX_CHANNELS && (bytes_per_sample == 2 || bytes_per_sample == 4);
-  if (!supported || (!equalize && ceiling >= FULL_SCALE && this->dsp_.is_idle())) {
+  if (!supported || (ceiling >= FULL_SCALE && this->dsp_.is_idle())) {
     return this->output_speaker_->play(data, length, ticks_to_wait);
   }
 
@@ -128,14 +103,14 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   while (length - done >= frame_bytes) {
     const size_t frames = std::min((length - done) / frame_bytes, CHUNK_FRAMES);
     const DspState before = this->dsp_.state();
-    this->process_(data + done, frames, channels, bytes_per_sample, equalize, ceiling);
+    this->process_(data + done, frames, channels, bytes_per_sample, ceiling);
     const size_t written =
         this->output_speaker_->play(this->buffer_, frames * frame_bytes, ticks_to_wait) / frame_bytes;
     if (written < frames) {
-      // The filters and the limiter must see each frame one time: go back, then do only the frames that were taken
+      // The limiter must see each frame one time: go back, then do only the frames that were taken
       this->dsp_.set_state(before);
       if (written > 0) {
-        this->process_(data + done, written, channels, bytes_per_sample, equalize, ceiling);
+        this->process_(data + done, written, channels, bytes_per_sample, ceiling);
       }
       done += written * frame_bytes;
       break;
@@ -146,13 +121,13 @@ size_t DspSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_
   return done;
 }
 
-void DspSpeaker::process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, bool equalize,
+void DspSpeaker::process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample,
                           int32_t ceiling) {
   memcpy(this->buffer_, data, frames * channels * bytes_per_sample);
   if (bytes_per_sample == 2) {
-    this->dsp_.process(reinterpret_cast<int16_t *>(this->buffer_), frames, channels, equalize, ceiling);
+    this->dsp_.process(reinterpret_cast<int16_t *>(this->buffer_), frames, channels, ceiling);
   } else {
-    this->dsp_.process(reinterpret_cast<int32_t *>(this->buffer_), frames, channels, equalize, ceiling);
+    this->dsp_.process(reinterpret_cast<int32_t *>(this->buffer_), frames, channels, ceiling);
   }
 }
 
