@@ -38,7 +38,7 @@ esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
-  min_version: 2026.12.0
+  min_version: 2027.1.0
   on_boot:
     priority: 375
     then:
@@ -550,6 +550,9 @@ binary_sensor:
       - delayed_off: 200ms
     pin:
       number: GPIO17
+    # The equalizer is for the built-in speaker. Unlike on_press and on_release, this also runs for the state at boot.
+    on_state_change:
+      - aic3204.set_equalizer: !lambda return !x.value_or(false);
     # When the jack is plugged in:
     #  - LED animation
     #  - Enable Sendspin static delay adjustment to apply the persisted delay when using the external audio output
@@ -1615,24 +1618,10 @@ speaker:
     buffer_duration: 100ms
     audio_dac: aic3204_dac
 
-  # Correct the built-in speaker's resonance without changing the external output
-  - platform: speaker_dsp
-    id: dsp_speaker
-    output_speaker: i2s_audio_speaker
-    bits_per_sample: 32
-    num_channels: 2
-    sample_rate: 48000
-    equalizer:
-      enabled: !lambda return id(jack_plugged).has_state() && !id(jack_plugged).state;
-      filters:
-        - frequency: 5700Hz
-          gain: -12dB
-          q: 2
-
   # Virtual speakers to combine the announcement and media streams together into one output
   - platform: mixer
     id: mixing_speaker
-    output_speaker: dsp_speaker
+    output_speaker: i2s_audio_speaker
     num_channels: 2
     task_stack_in_psram: true
     source_speakers:
@@ -1774,13 +1763,18 @@ external_components:
       ref: dev
     components:
       - voice_kit
-      - speaker_dsp
     refresh: 0s
 
 audio_dac:
   - platform: aic3204
     id: aic3204_dac
     i2c_id: internal_i2c
+    # Reduce the resonance of the built-in speaker
+    equalizer:
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
 
 micro_wake_word:
   id: mww
