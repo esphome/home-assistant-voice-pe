@@ -55,7 +55,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_BITS_PER_SAMPLE): cv.one_of(16, 32, int=True),
             cv.Required(CONF_NUM_CHANNELS): cv.int_range(min=1, max=2),
             cv.Required(CONF_SAMPLE_RATE): cv.int_range(min=8000, max=48000),
-            # The limiter keeps the peaks below the level where the gain of this DAC clips them
+            # The limiter keeps the peaks below the level where the gain of this DAC clips them.
             # It only reads the volume of the DAC: the output speaker sets it
             cv.Required(CONF_AUDIO_DAC): cv.use_id(audio_dac.AudioDac),
             cv.Optional(CONF_ENABLED): cv.templatable(cv.boolean),
