@@ -24,6 +24,7 @@ CONF_AEC_REFERENCE_MONO = "aec_reference_mono"
 CONF_AUDIO_DAC = "audio_dac"
 CONF_FIRMWARE = "firmware"
 CONF_MD5 = "md5"
+CONF_MIC_FILTER = "mic_filter"
 CONF_ON_BEGIN = "on_begin"
 CONF_ON_END = "on_end"
 CONF_ON_PROGRESS = "on_progress"
@@ -99,6 +100,9 @@ CONFIG_SCHEMA = (
             # True while the speaker plays the sum of both channels: the AEC then gets one
             # reference channel with their mean. Needs XMOS firmware 1.4.2 or later.
             cv.Optional(CONF_AEC_REFERENCE_MONO): cv.templatable(cv.boolean),
+            # True turns on the two microphone filter of the XMOS firmware, which removes a
+            # television or music in the room. XMOS firmware without the filter ignores it.
+            cv.Optional(CONF_MIC_FILTER, default=False): cv.boolean,
             cv.Optional(CONF_FIRMWARE): cv.All(
                 {
                     cv.Required(CONF_URL): cv.url,
@@ -171,6 +175,7 @@ async def to_code(config):
 
     cg.add(var.set_channel_0_stage(config[CONF_CHANNEL_0_STAGE]))
     cg.add(var.set_channel_1_stage(config[CONF_CHANNEL_1_STAGE]))
+    cg.add(var.set_mic_filter(config[CONF_MIC_FILTER]))
 
     if CONF_AUDIO_DAC in config:
         dac = await cg.get_variable(config[CONF_AUDIO_DAC])

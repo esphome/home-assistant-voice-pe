@@ -57,6 +57,8 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
   CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,      // firmware 1.3.104+: float32 linear gain
   CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS = 0x51,  // firmware 1.4.2+: uint8, 1 or 2
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,        // uint8: 1 = the two microphone filter is on
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,   // uint8, write only: 1 = hold, 0 = release
 };
 
 enum PipelineStages : uint8_t {
@@ -70,6 +72,13 @@ enum PipelineStages : uint8_t {
 enum MicrophoneChannels : uint8_t {
   MICROPHONE_CHANNEL_0 = 0,
   MICROPHONE_CHANNEL_1 = 1,
+};
+
+enum MicFilterState : uint8_t {
+  MIC_FILTER_UNAVAILABLE,  // the XMOS is not configured yet, or its firmware has no filter
+  MIC_FILTER_UNKNOWN,      // the XMOS is configured and was not asked yet
+  MIC_FILTER_OFF,
+  MIC_FILTER_ON,
 };
 
 // DFU enums from https://github.com/xmos/sln_voice/blob/develop/examples/ffva/src/dfu_int/dfu_state_machine.h
@@ -177,6 +186,11 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   bool get_aec_reference_gain_tracking() const { return this->aec_ref_gain_tracking_; }
   /// True while the speaker plays the sum of both channels (XMOS firmware 1.4.2+).
   template<typename V> void set_aec_reference_mono(V mono) { this->aec_ref_mono_ = mono; }
+  /// True turns on the two microphone filter of the XMOS firmware, which removes a television or music in the room.
+  void set_mic_filter(bool mic_filter) { this->mic_filter_ = mic_filter; }
+  /// Holds the filter from the wake word to the end of the command, so that it does not learn the voice of the
+  /// user. The XMOS ends a hold by itself after 20 s.
+  void set_mic_filter_hold(bool hold);
 
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
 
@@ -224,6 +238,13 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   uint8_t aec_ref_channels_sent_{0};  // 0: not sent since the XMOS was configured
   bool aec_ref_channels_write_failed_{false};
   uint32_t aec_ref_channels_failed_ms_{0};
+
+  void update_mic_filter_();
+  bool mic_filter_{false};
+  MicFilterState mic_filter_state_{MIC_FILTER_UNAVAILABLE};
+  bool mic_filter_held_{false};
+  uint8_t mic_filter_failures_{0};
+  uint32_t mic_filter_failed_ms_{0};
 
   GPIOPin *reset_pin_;
 
