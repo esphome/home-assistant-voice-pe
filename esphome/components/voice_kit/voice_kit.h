@@ -189,7 +189,7 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   /// True turns on the two microphone filter of the XMOS firmware, which removes a television or music in the room.
   void set_mic_filter(bool mic_filter) { this->mic_filter_ = mic_filter; }
   /// Holds the filter from the wake word to the end of the command, so that it does not learn the voice of the
-  /// user. The XMOS ends a hold by itself after 20 s.
+  /// user.
   void set_mic_filter_hold(bool hold);
 
   PipelineStages read_pipeline_stage(MicrophoneChannels channel);
