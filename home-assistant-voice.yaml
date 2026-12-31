@@ -1748,6 +1748,8 @@ voice_kit:
   audio_dac: aic3204_dac
   # The internal speaker is mono. A speaker on the 3.5 mm output can be stereo.
   aec_reference_mono: !lambda return !id(jack_plugged).state;
+  # The XMOS chip removes a television or music in the room with its two microphones
+  mic_filter: true
   firmware:
     url: https://github.com/esphome/voice-kit-xmos-firmware/releases/download/v1.5.0/ffva_v1.5.0_upgrade.bin
     version: "1.5.0"
@@ -1787,6 +1789,8 @@ micro_wake_word:
       internal: true
   vad:
   on_wake_word_detected:
+    # Hold the microphone filter from the wake word to the end of the command, so that it does not learn the voice of the user
+    - lambda: id(voice_kit_component).set_mic_filter_hold(true);
     # If the wake word is detected when the device is muted (Possible with the software mute switch): Do nothing
     - if:
         condition:
@@ -1836,6 +1840,14 @@ micro_wake_word:
                                   - delay: 300ms
                             - voice_assistant.start:
                                 wake_word: !lambda return wake_word;
+    # A wake word that does not start the voice assistant (it stops a timer or an announcement) gets no end event
+    - delay: 1s
+    - if:
+        condition:
+          not:
+            voice_assistant.is_running:
+        then:
+          - lambda: id(voice_kit_component).set_mic_filter_hold(false);
 
 select:
   - platform: template
@@ -1878,10 +1890,12 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
   on_client_disconnected:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - voice_assistant.stop:
     - lambda: id(voice_assistant_phase) = ${voice_assist_not_ready_phase_id};
     - script.execute: control_leds
   on_error:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     # Only set the error phase if the error code is different than duplicate_wake_up_detected or stt-no-text-recognized
     # These two are ignored for a better user experience
     - if:
@@ -1911,6 +1925,8 @@ voice_assistant:
           - script.execute: control_leds
   # When the voice assistant starts: Play a wake up sound, duck audio.
   on_start:
+    # A start without a wake word (the button, or the next turn of a conversation) also holds the microphone filter
+    - lambda: id(voice_kit_component).set_mic_filter_hold(true);
     - if:
         condition:
           lambda: return !id(va).is_wake_word_audio_active();
@@ -1929,6 +1945,7 @@ voice_assistant:
               decibel_reduction: 20
               duration: 0.0s
   on_wake_word_rejected:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
     - script.execute: control_leds
   on_listening:
@@ -1938,8 +1955,12 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_listening_for_command_phase_id};
     - script.execute: control_leds
   on_stt_vad_end:
+    # The command ended: release the microphone filter
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: control_leds
+  on_stt_end:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
   on_intent_progress:
     - if:
         condition:
@@ -1962,6 +1983,7 @@ voice_assistant:
           - script.execute: activate_stop_word_once
   # When the voice assistant ends ...
   on_end:
+    - lambda: id(voice_kit_component).set_mic_filter_hold(false);
     - wait_until:
         not:
           voice_assistant.is_running:
