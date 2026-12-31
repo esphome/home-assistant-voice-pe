@@ -31,7 +31,8 @@ void VoiceKit::reset_xmos_() {
 }
 
 void VoiceKit::read_version_() {
-  if (!this->dfu_get_version_()) {
+  // An answer of all zeros passes the status check of dfu_get_version_(), so version 0.0.0 is a failed read
+  if (!this->dfu_get_version_() || !this->version_read_()) {
     if (++this->version_read_tries_ >= VERSION_READ_TRIES) {
       if (this->reset_done_) {
         this->failure_reason_ = LOG_STR("XMOS unresponsive");
@@ -123,6 +124,7 @@ void VoiceKit::loop() {
   }
 
   this->update_aec_reference_gain_();
+  this->update_aec_reference_channels_();
   this->update_mic_filter_();
 }
 
@@ -189,6 +191,46 @@ void VoiceKit::update_aec_reference_gain_() {
   ESP_LOGD(TAG, "AEC reference gain: %.3f (%.1f dB)", gain, gain > 0 ? 20.0f * log10f(gain) : -INFINITY);
   this->aec_ref_gain_sent_ = gain;
 #endif
+}
+
+void VoiceKit::update_aec_reference_channels_() {
+  // Without the option, send nothing: the XMOS keeps its default of two channels
+  if (!this->aec_ref_mono_.has_value()) {
+    return;
+  }
+  // Only once the XMOS is up and configured; never during a firmware update
+  if (!this->xmos_configured_ || this->dfu_update_status_ != UPDATE_OK || !this->firmware_at_least_(1, 4, 2)) {
+    return;
+  }
+  // Only on a change, and after write_pipeline_stages() (boot or update), which clears aec_ref_channels_sent_
+  const uint8_t channels = this->aec_ref_mono_.value() ? 1 : 2;
+  if (channels == this->aec_ref_channels_sent_) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (this->aec_ref_channels_write_failed_ && now - this->aec_ref_channels_failed_ms_ < 1000) {
+    return;  // retry a failed write once a second
+  }
+  const uint8_t cmd[] = {CONFIGURATION_SERVICER_RESID, CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS, 1, channels};
+  if (this->write(cmd, sizeof(cmd)) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "Failed to write the AEC reference channels");
+    this->aec_ref_channels_write_failed_ = true;
+    this->aec_ref_channels_failed_ms_ = now;
+    return;
+  }
+  this->aec_ref_channels_write_failed_ = false;
+  this->aec_ref_channels_sent_ = channels;
+
+  // The XMOS can acknowledge the I2C write even if its firmware lacks the command.
+  const uint8_t req[] = {CONFIGURATION_SERVICER_RESID,
+                         CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS | CONFIGURATION_COMMAND_READ_BIT, 2};
+  uint8_t resp[2];
+  if (this->write(req, sizeof(req)) != i2c::ERROR_OK || this->read(resp, sizeof(resp)) != i2c::ERROR_OK ||
+      resp[0] != CTRL_DONE || resp[1] != channels) {
+    ESP_LOGW(TAG, "Could not confirm AEC reference channel count: %u", channels);
+    return;
+  }
+  ESP_LOGD(TAG, "AEC reference channels: %u", channels);
 }
 
 void VoiceKit::update_mic_filter_() {
@@ -323,6 +365,8 @@ void VoiceKit::write_pipeline_stages() {
   // The XMOS starts at a reference gain of 1, so send ours again
   this->xmos_configured_ = true;
   this->aec_ref_gain_sent_ = -1.0f;
+  // And at two reference channels
+  this->aec_ref_channels_sent_ = 0;
   // The XMOS is up, after a boot or an update: ask it for the filter, which starts off and with no hold
   this->mic_filter_state_ = MIC_FILTER_UNKNOWN;
   this->mic_filter_failures_ = 0;
@@ -431,7 +475,7 @@ VoiceKitUpdaterStatus VoiceKit::dfu_update_send_block_() {
       case UPDATE_VERIFY_NEW_VERSION:
         if (millis() > this->last_progress_ + 200) {
           this->last_progress_ = millis();
-          if (!this->dfu_get_version_()) {
+          if (!this->dfu_get_version_() || !this->version_read_()) {
             return this->dfu_wait_for_new_version_(LOG_STR("XMOS update: timeout after reboot"), UPDATE_TIMEOUT);
           }
         } else {

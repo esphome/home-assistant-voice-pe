@@ -55,9 +55,10 @@ enum ConfCommands : uint8_t {
   CONFIGURATION_SERVICER_RESID_VNR_VALUE = 0x00,
   CONFIGURATION_SERVICER_RESID_CHANNEL_0_PIPELINE_STAGE = 0x30,
   CONFIGURATION_SERVICER_RESID_CHANNEL_1_PIPELINE_STAGE = 0x40,
-  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,  // firmware 1.3.104+: float32 linear gain
-  CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,       // uint8: 1 = the two microphone filter is on
-  CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,  // uint8, write only: 1 = hold, 0 = release
+  CONFIGURATION_SERVICER_RESID_AEC_REF_GAIN = 0x50,      // firmware 1.3.104+: float32 linear gain
+  CONFIGURATION_SERVICER_RESID_AEC_REF_CHANNELS = 0x51,  // firmware 1.4.2+: uint8, 1 or 2
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER = 0x5B,        // uint8: 1 = the two microphone filter is on
+  CONFIGURATION_SERVICER_RESID_MIC_FILTER_HOLD = 0x5F,   // uint8, write only: 1 = hold, 0 = release
 };
 
 enum PipelineStages : uint8_t {
@@ -183,7 +184,8 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   /// With tracking off, the AEC reference gain is held at 1 (the stock behaviour), for A/B tests.
   void set_aec_reference_gain_tracking(bool tracking) { this->aec_ref_gain_tracking_ = tracking; }
   bool get_aec_reference_gain_tracking() const { return this->aec_ref_gain_tracking_; }
-
+  /// True while the speaker plays the sum of both channels (XMOS firmware 1.4.2+).
+  template<typename V> void set_aec_reference_mono(V mono) { this->aec_ref_mono_ = mono; }
   /// True turns on the two microphone filter of the XMOS firmware, which removes a television or music in the room.
   void set_mic_filter(bool mic_filter) { this->mic_filter_ = mic_filter; }
   /// Holds the filter from the wake word to the end of the command, so that it does not learn the voice of the
@@ -230,6 +232,12 @@ class VoiceKit : public Component, public i2c::I2CDevice {
   float aec_ref_gain_sent_{-1.0f};  // -1: not sent since the XMOS was configured
   bool aec_ref_gain_write_failed_{false};
   uint32_t aec_ref_gain_failed_ms_{0};
+
+  void update_aec_reference_channels_();
+  TemplatableValue<bool> aec_ref_mono_{};
+  uint8_t aec_ref_channels_sent_{0};  // 0: not sent since the XMOS was configured
+  bool aec_ref_channels_write_failed_{false};
+  uint32_t aec_ref_channels_failed_ms_{0};
 
   void update_mic_filter_();
   bool mic_filter_{false};
