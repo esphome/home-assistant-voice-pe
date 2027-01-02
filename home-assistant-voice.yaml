@@ -38,7 +38,7 @@ esphome:
   name: home-assistant-voice
   friendly_name: Home Assistant Voice
   name_add_mac_suffix: true
-  min_version: 2026.12.0
+  min_version: 2027.1.0
   on_boot:
     priority: 375
     then:
@@ -548,6 +548,9 @@ binary_sensor:
       - delayed_off: 200ms
     pin:
       number: GPIO17
+    # The equalizer is for the built-in speaker. Unlike on_press and on_release, this also runs for the state at boot.
+    on_state_change:
+      - aic3204.set_equalizer: !lambda return !x.value_or(false);
     # When the jack is plugged in:
     #  - LED animation
     #  - Enable Sendspin static delay adjustment to apply the persisted delay when using the external audio output
@@ -1769,6 +1772,12 @@ audio_dac:
   - platform: aic3204
     id: aic3204_dac
     i2c_id: internal_i2c
+    # Reduce the resonance of the built-in speaker
+    equalizer:
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
 
 micro_wake_word:
   id: mww
