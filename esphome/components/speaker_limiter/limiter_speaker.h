@@ -1,0 +1,73 @@
+#pragma once
+
+#ifdef USE_ESP32
+
+#include "limiter.h"
+
+#include "esphome/components/speaker/speaker.h"
+#include "esphome/core/automation.h"
+#include "esphome/core/component.h"
+
+#include <atomic>
+
+namespace esphome {
+namespace speaker_limiter {
+
+// Audio goes to the output speaker in parts of this size. When the output speaker takes only a part, the work on
+// the rest is lost.
+static const size_t CHUNK_FRAMES = 256;
+
+/// A speaker that changes the audio on its way to another speaker: a peak limiter that keeps the audio below
+/// the level where the gain of the DAC clips it. It adds no delay and holds no audio.
+class LimiterSpeaker : public Component, public speaker::Speaker {
+ public:
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+
+  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override;
+  size_t play(const uint8_t *data, size_t length) override { return this->play(data, length, 0); }
+
+  void start() override;
+  void stop() override { this->output_speaker_->stop(); }
+  void finish() override { this->output_speaker_->finish(); }
+  void drain() override { this->output_speaker_->drain(); }
+
+  void set_pause_state(bool pause_state) override { this->output_speaker_->set_pause_state(pause_state); }
+  bool get_pause_state() const override { return this->output_speaker_->get_pause_state(); }
+
+  bool has_buffered_data() const override { return this->output_speaker_->has_buffered_data(); }
+
+  void set_mute_state(bool mute_state) override;
+  bool get_mute_state() override { return this->output_speaker_->get_mute_state(); }
+
+  void set_volume(float volume) override;
+  float get_volume() override { return this->output_speaker_->get_volume(); }
+
+  void set_output_speaker(speaker::Speaker *speaker) { this->output_speaker_ = speaker; }
+  void set_release_step(uint32_t step) { this->limiter_.set_release_step(step); }
+  template<typename V> void set_enabled(V enabled) { this->enabled_ = enabled; }
+
+ protected:
+  bool has_unplayed_audio() const override { return !this->output_speaker_->is_played_out(); }
+
+  /// Copies frames to buffer_ and processes them there.
+  void process_(const uint8_t *data, size_t frames, uint8_t channels, uint8_t bytes_per_sample, int32_t ceiling);
+
+  speaker::Speaker *output_speaker_{nullptr};
+  TemplatableValue<bool> enabled_{};
+  float ceiling_volume_{-2.0f};  // the DAC volume that ceiling_ is for
+
+  // Only play() uses these
+  Limiter limiter_;
+  alignas(int32_t) uint8_t buffer_[CHUNK_FRAMES * MAX_CHANNELS * sizeof(int32_t)];
+  uint32_t last_play_ms_{0};
+
+  // Written by loop(), read by play() in the task of the caller
+  std::atomic<int32_t> ceiling_{FULL_SCALE};
+};
+
+}  // namespace speaker_limiter
+}  // namespace esphome
+
+#endif
