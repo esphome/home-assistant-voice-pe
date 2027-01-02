@@ -423,6 +423,9 @@ binary_sensor:
                     priority: false
                     sound_file: "center_button_long_press_sound"
                 - light.turn_off: voice_assistant_leds
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: "off"
                 - event.trigger:
                     id: button_press_event
                     event_type: "long_press"
@@ -450,12 +453,18 @@ binary_sensor:
                     brightness: 100%
                     id: voice_assistant_leds
                     effect: "Tick"
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: easter_egg
                 - script.execute:
                     id: play_sound
                     priority: true
                     sound_file: "easter_egg_tick_sound"
                 - delay: 4s
                 - light.turn_off: voice_assistant_leds
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: "off"
                 - script.execute:
                     id: play_sound
                     priority: true
@@ -464,6 +473,9 @@ binary_sensor:
                     brightness: 100%
                     id: voice_assistant_leds
                     effect: "Rainbow"
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: easter_egg
                 - event.trigger:
                     id: button_press_event
                     event_type: "easter_egg_press"
@@ -480,6 +492,9 @@ binary_sensor:
                     brightness: 100%
                     id: voice_assistant_leds
                     effect: "Factory Reset Coming Up"
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: factory_reset_warning
                 - script.execute:
                     id: play_sound
                     priority: true
@@ -491,6 +506,9 @@ binary_sensor:
                       lambda: return !id(factory_reset_requested);
                     then:
                       - light.turn_off: voice_assistant_leds
+                      - text_sensor.template.publish:
+                          id: led_status
+                          state: "off"
                       - script.execute:
                           id: play_sound
                           priority: true
@@ -516,6 +534,9 @@ binary_sensor:
                     blue: 0%
                     id: voice_assistant_leds
                     effect: "none"
+                - text_sensor.template.publish:
+                    id: led_status
+                    state: factory_reset_confirmed
                 - lambda: id(factory_reset_requested) = true;
 
   # Hardware mute switch (Side of the device)
@@ -1053,6 +1074,14 @@ sensor:
                       id: control_hue
                       increase_hue: false
 
+text_sensor:
+  - platform: template
+    id: led_status
+    name: LED status
+    entity_category: diagnostic
+    icon: mdi:led-outline
+    update_interval: never
+
 event:
   # Event entity exposed to the user to automate on complex center button presses.
   # The simple press is not exposed as it is used to control the device itself.
@@ -1074,8 +1103,14 @@ script:
   - id: control_leds
     then:
       - lambda: |
+          auto publish_status = [](const char *status) {
+            if (id(led_status).get_state() != status) {
+              id(led_status).publish_state(status);
+            }
+          };
           if (id(voice_kit_component).is_failed()) {
             id(control_leds_voice_kit_startup_failed).execute();
+            publish_status("voice_kit_startup_failed");
             return;
           }
           id(check_if_timers_active).execute();
@@ -1084,40 +1119,58 @@ script:
           }
           if (id(improv_ble_in_progress)) {
             id(control_leds_improv_ble_state).execute();
+            publish_status("improv_ble");
           } else if (id(init_in_progress)) {
             id(control_leds_init_state).execute();
+            publish_status("booting");
           } else if (!id(wifi_id).is_connected() || !id(api_id).is_connected()){
             id(control_leds_no_ha_connection_state).execute();
+            publish_status("no_ha_connection");
           } else if (id(center_button).state) {
             id(control_leds_center_button_touched).execute();
+            publish_status("center_button");
           } else if (id(jack_plugged_recently)) {
             id(control_leds_jack_plugged_recently).execute();
+            publish_status("jack_plugged");
           } else if (id(jack_unplugged_recently)) {
             id(control_leds_jack_unplugged_recently).execute();
+            publish_status("jack_unplugged");
           } else if (id(dial_touched)) {
             id(control_leds_dial_touched).execute();
+            publish_status("volume_display");
           } else if (id(timer_ringing).state) {
             id(control_leds_timer_ringing).execute();
+            publish_status("timer_ringing");
           } else if (id(voice_assistant_phase) == ${voice_assist_waiting_for_command_phase_id}) {
             id(control_leds_voice_assistant_waiting_for_command_phase).execute();
+            publish_status("waiting_for_command");
           } else if (id(voice_assistant_phase) == ${voice_assist_listening_for_command_phase_id}) {
             id(control_leds_voice_assistant_listening_for_command_phase).execute();
+            publish_status("listening");
           } else if (id(voice_assistant_phase) == ${voice_assist_thinking_phase_id}) {
             id(control_leds_voice_assistant_thinking_phase).execute();
+            publish_status("thinking");
           } else if (id(voice_assistant_phase) == ${voice_assist_replying_phase_id}) {
             id(control_leds_voice_assistant_replying_phase).execute();
+            publish_status("replying");
           } else if (id(voice_assistant_phase) == ${voice_assist_error_phase_id}) {
             id(control_leds_voice_assistant_error_phase).execute();
+            publish_status("error");
           } else if (id(voice_assistant_phase) == ${voice_assist_not_ready_phase_id}) {
             id(control_leds_voice_assistant_not_ready_phase).execute();
+            publish_status("not_ready");
           } else if (id(is_timer_active)) {
             id(control_leds_timer_ticking).execute();
+            publish_status("timer_ticking");
           } else if (id(master_mute_switch).state) {
             id(control_leds_muted_or_silent).execute();
+            publish_status("muted_or_silent");
           } else if (id(external_media_player).volume == 0.0f || id(external_media_player).is_muted()) {
             id(control_leds_muted_or_silent).execute();
+            publish_status("muted_or_silent");
           } else if (id(voice_assistant_phase) == ${voice_assist_idle_phase_id}) {
             id(control_leds_voice_assistant_idle_phase).execute();
+            publish_status("idle");
           }
 
   # Script executed if voice_kit startup failed
