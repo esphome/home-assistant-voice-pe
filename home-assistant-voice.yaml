@@ -237,10 +237,12 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     disabled_by_default: true
   # On while a timer is ringing on the device. Turning it on from Home Assistant rings the device, turning it off stops the ringing.
+  # Config category keeps it out of area and device wide actions such as "turn on all switches in the kitchen".
   - platform: template
     id: timer_ringing
     name: Timer ringing
     icon: "mdi:timer-alert"
+    entity_category: config
     optimistic: true
     restore_mode: ALWAYS_OFF
     on_turn_off:
